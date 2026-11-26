@@ -45,6 +45,64 @@ export function normalizeTargetResourceKey(target) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+/** Arguments that only read or switch control-plane state; they never reach a target or a provider. */
+const PROFILE_CONTROL_KEYS = new Set(['toolset', 'collaboration', 'engine']);
+const isControlReadArgs = args => Boolean(args) && typeof args === 'object' && !Array.isArray(args)
+  && Object.keys(args).every(k => args[k] === undefined || PROFILE_CONTROL_KEYS.has(k));
+
+const isRootControlCall = args => args?.workspace?.action === 'root-control'
+  && ['cancel', 'resume'].includes(args?.workspace?.root?.controlAction);
+
+/**
+ * Budget-exempt control plane. The recovery channel must never spend a business
+ * call and must never be refused by an exhausted shared budget, or a cancelled
+ * root becomes unrecoverable twice over (latch + budget).
+ */
+export function isBudgetExemptControlCall(tool, args) {
+  return (tool === 'ig5_profile' && (args?.collaboration !== undefined || args?.toolset !== undefined))
+    || (tool === 'ig5_workspace' && isRootControlCall(args));
+}
+
+/**
+ * Cancel-exempt control plane: everything needed to observe and lift a
+ * cancellation latch, plus human-typed slash reads (the human's own authority,
+ * not a model dispatch).
+ */
+export function isCancelExemptControlCall(tool, args, { commandPath = false } = {}) {
+  if (commandPath === true) return true;
+  if (isBudgetExemptControlCall(tool, args)) return true;
+  return tool === 'ig5_profile' && isControlReadArgs(args);
+}
+
+/** Unsettled work a cancellation would actually stop. The latch means nothing without it. */
+export function inFlightWork(state) {
+  const operations = Object.values(state?.operations || {});
+  const unsettled = operations.filter(op => ['admitted', 'dispatching', 'effect-unknown'].includes(op.status))
+    .map(op => op.operationId);
+  const reservations = Object.values(state?.cleanupReservations || {})
+    .filter(res => ['active', 'unknown'].includes(res.status)).map(res => res.resourceKey);
+  const pendingReceipts = operations.filter(op => op.researchLinkStatus === 'receipt-pending').length;
+  return { unsettled, reservations, pendingReceipts, total: unsettled.length + reservations.length };
+}
+
+/** One error shape for every blocked dispatch: which root is locked, since when, and the way out. */
+function failCancelled(state, extra = {}) {
+  const control = state?.control || {};
+  const reason = control.cancelReason || 'cancelled';
+  const rootId = state?.rootId || null;
+  const shortRoot = typeof rootId === 'string' && rootId.length > 12 ? `${rootId.slice(0, 12)}...` : rootId;
+  const acceptedAt = control.cancelAcceptedAt || null;
+  fail('IG5_CANCELLED_BEFORE_DISPATCH',
+    `Root session cancellation (${reason}) is active for root ${shortRoot || '[unknown]'}${acceptedAt ? ` since ${acceptedAt}` : ''}; new business dispatches are blocked. Resume with ig5_profile{toolset:"full"} (never blocked) then ig5_workspace{workspace:{action:"root-control",root:{controlAction:"resume"}}} in a direct-human turn; ig5_doctor{operation:"session"} reports this latch.`,
+    {
+      rootId,
+      cancelReason: reason,
+      cancelAcceptedAt: acceptedAt,
+      resumeHint: 'ig5_profile{toolset:"full"} then ig5_workspace{workspace:{action:"root-control",root:{controlAction:"resume"}}}',
+      ...extra,
+    });
+}
+
 const CLEANUP_DBG_KEYS = new Set(['target', 'op', 'backend', 'engine', 'guest_profile', 'guest_binding_sha256', 'timeout', 'control']);
 const CLEANUP_CAPTURE_KEYS = new Set(['action', 'session_id']);
 const CLEANUP_APP_OBSERVE_KEYS = new Set(['action', 'target', 'timeout_ms']);
@@ -451,8 +509,24 @@ export class DelegationControl {
       const ids = this.lineage(agent), rootId = ids.at(-1);
       const state = this.store.readInvestigationRecords()[key(rootId)];
       if (state) validateState(state, rootId);
+      const control = state?.control || null;
       return { ...result, status: 'available', code: 'SESSION_LINEAGE_AVAILABLE', retryable: false,
-        lineageDepth: ids.length, budget: state?.budget ? { active: true, used: state.budget.used, ...(state.budget.reserved ? { reserved: state.budget.reserved } : {}), limit: state.budget.limit } : { active: false },
+        rootId, lineageDepth: ids.length,
+        // Latch visibility: a cancelled root used to look identical to an idle one here,
+        // so a locked session could only be diagnosed by reading the ledger by hand.
+        control: state ? {
+          generation: control?.generation ?? 0,
+          cancelledGeneration: control?.cancelledGeneration ?? null,
+          cancelled: control ? control.cancelledGeneration !== null && control.cancelledGeneration >= control.generation : false,
+          cancelReason: control?.cancelReason ?? null,
+          cancelAcceptedAt: control?.cancelAcceptedAt ?? null,
+          inFlight: inFlightWork(state),
+          resumeAction: control && control.cancelledGeneration !== null
+            ? 'ig5_profile{toolset:"full"} then ig5_workspace{workspace:{action:"root-control",root:{controlAction:"resume"}}} in a direct-human turn'
+            : null,
+          resumeRequiresDirectHumanTurn: true,
+        } : null,
+        budget: state?.budget ? { active: true, used: state.budget.used, ...(state.budget.reserved ? { reserved: state.budget.reserved } : {}), limit: state.budget.limit } : { active: false },
         recoveryActions: [] };
     } catch (error) {
       const code = error.code === 'AGENT_LINEAGE_UNAVAILABLE' ? error.reason
@@ -488,10 +562,28 @@ export class DelegationControl {
       remaining: state.budget ? Math.max(0, state.budget.limit - state.budget.used - reserved) : null,
       ...(state.budget ? { reservedForCleanup: reserved } : {}) };
   }
-  /** Serial control point: accept cancellation for this root session; blocks new business dispatches. */
+  /**
+   * Serial control point: accept cancellation for this root session; blocks new business dispatches.
+   * `requireInFlight` (host turn aborts) declines to latch when nothing is unsettled: an idle root has
+   * nothing to cancel, and latching it only poisons its whole business surface.
+   */
   acceptCancel(agent, reason = 'user-cancelled', options = {}) {
+    const requireInFlight = options.requireInFlight === true;
+    if (requireInFlight) {
+      let rootId = null, idle = null;
+      try {
+        rootId = this.resolveRootSubject(agent, options).rootId;
+        const existing = this.store.readInvestigationRecords()[key(rootId)];
+        if (!existing || inFlightWork(existing).total === 0) idle = { rootId, inflight: existing ? inFlightWork(existing) : inFlightWork(null) };
+      } catch { /* fall through to the transactional path, which reports the real failure */ }
+      if (idle) return this._declineLatch(idle.rootId, idle.inflight, reason);
+    }
     return this.transaction(agent, state => {
       ensureExtended(state);
+      if (requireInFlight) {
+        const inflight = inFlightWork(state);
+        if (inflight.total === 0) return this._declineLatch(state.rootId, inflight, reason);
+      }
       const now = new Date().toISOString();
       state.control.cancelledGeneration = state.control.generation;
       state.control.cancelReason = String(reason).slice(0, 128);
@@ -507,6 +599,11 @@ export class DelegationControl {
       return { rootId: state.rootId, cancelled: true, generation: state.control.generation, cancelledGeneration: state.control.cancelledGeneration,
         cancelReason: state.control.cancelReason, cancelAcceptedAt: now, cancelledBeforeDispatch };
     }, options);
+  }
+  /** Recorded fact, not a latch: nothing was in flight, so there is nothing to block. */
+  _declineLatch(rootId, inflight, reason) {
+    return { rootId, cancelled: false, latchNotRequired: true, reason: 'no-in-flight-work',
+      observedReason: String(reason).slice(0, 128), inflight };
   }
   /** Advance control generation ONLY on an explicit resume action (never on ordinary human messages). */
   resumeControlGeneration(agent, sourceKind, options = {}) {
@@ -529,7 +626,7 @@ export class DelegationControl {
     try {
       const { rootId } = this.resolveRootSubject(agent, options);
       const state = this.store.readInvestigationRecords()[key(rootId)];
-      if (!state) return { active: false, generation: 0, cancelled: false, cleanupReservations: [], pendingReceipts: [] };
+      if (!state) return { active: false, generation: 0, cancelled: false, cleanupReservations: [], pendingReceipts: [], inFlight: inFlightWork(null) };
       validateState(state, rootId);
       const control = state.control || { generation: 0, cancelledGeneration: null, cancelReason: null, cancelAcceptedAt: null };
       const cleanupReservations = Object.values(state.cleanupReservations || {});
@@ -545,24 +642,26 @@ export class DelegationControl {
         cancelled: control.cancelledGeneration !== null && control.cancelledGeneration >= control.generation,
         cancelReason: control.cancelReason || null,
         cancelAcceptedAt: control.cancelAcceptedAt || null,
+        inFlight: inFlightWork(state),
         budget: state.budget ? { limit: state.budget.limit, used: state.budget.used, reserved: state.budget.reserved || 0 } : null,
         cleanupReservations,
         pendingReceipts: pendingReceipts.map(op => ({ operationId: op.operationId, investigationId: op.investigationId, tool: op.tool, outcome: op.outcome, reportRef: op.reportRef })),
       };
     } catch {
-      return { active: false, generation: 0, cancelled: false, cleanupReservations: [], pendingReceipts: [] };
+      return { active: false, generation: 0, cancelled: false, cleanupReservations: [], pendingReceipts: [], inFlight: inFlightWork(null) };
     }
   }
   charge(agent, name, args) {
     // Legacy fixture/service callers have no session metadata. They cannot opt
     // into controlled delegation. Real DSH descendants with missing parents fail.
     if (!agent?.session?.header) return null;
-    if (name === 'ig5_profile' && args?.collaboration !== undefined) return null;
+    if (isBudgetExemptControlCall(name, args)) return null;
     const classification = classifyManagedResourceCall(name, args);
     return this.transaction(agent, state => {
       const control = state.control;
-      if (control && control.cancelledGeneration !== null && control.cancelledGeneration >= control.generation && classification.kind !== 'cleanup') {
-        fail('IG5_CANCELLED_BEFORE_DISPATCH', `Root session cancellation (${control.cancelReason || 'cancelled'}) is active; new business dispatches are blocked until human resume`);
+      if (control && control.cancelledGeneration !== null && control.cancelledGeneration >= control.generation
+        && classification.kind !== 'cleanup' && !isCancelExemptControlCall(name, args)) {
+        failCancelled(state);
       }
       if (!state.budget && classification.kind === 'ordinary') return null;
       return chargeWithCleanupPolicy(state, agent.id, classification, args?.control === 'takeover');
@@ -663,15 +762,14 @@ export class DelegationControl {
     }, options);
   }
   admitOperation(agent, spec, options = {}) {
-    const { requestKey, tool, cleanArgs, argsDigest, investigationId = null, experimentId = null, stepIndex = null, checkPreconditions = null } = spec;
+    const { requestKey, tool, cleanArgs, argsDigest, investigationId = null, experimentId = null, stepIndex = null, checkPreconditions = null, commandPath = false } = spec;
     const { callerId } = this.resolveRootSubject(agent, options);
     const classification = classifyManagedResourceCall(tool, cleanArgs);
     const opSlot = `${callerId}:${requestKey || randomUUID()}`;
     const stepLockKey = investigationId && experimentId && Number.isSafeInteger(stepIndex)
       ? `${investigationId}:${experimentId}:${stepIndex}` : null;
-    const isExemptControlCall = (tool === 'ig5_profile' && cleanArgs?.collaboration !== undefined)
-      || (tool === 'ig5_workspace' && cleanArgs?.workspace?.action === 'root-control'
-        && ['cancel', 'resume'].includes(cleanArgs?.workspace?.root?.controlAction));
+    const isExemptControlCall = isCancelExemptControlCall(tool, cleanArgs, { commandPath });
+    const isBudgetExemptCall = isBudgetExemptControlCall(tool, cleanArgs);
 
     return this.transaction(agent, state => {
       ensureExtended(state);
@@ -699,15 +797,15 @@ export class DelegationControl {
       // 3) Check live cancellation state before charging new business calls.
       const isCleanup = classification.kind === 'cleanup';
       if (!isCleanup && !isExemptControlCall && state.control.cancelledGeneration !== null && state.control.cancelledGeneration >= state.control.generation) {
-        fail('IG5_CANCELLED_BEFORE_DISPATCH', `Root session cancellation (${state.control.cancelReason || 'cancelled'}) is active; new business dispatches are blocked until explicit resume`);
+        failCancelled(state);
       }
       // 4) Run caller-supplied current precondition check ONLY for genuinely new operations.
       if (typeof checkPreconditions === 'function') checkPreconditions();
       // 5) Compact old terminal operations if needed, charge budget & reserve cleanup atomically.
       // Owner cleanup and exempt control operations use dedicated emergency headroom and never drop history.
       trimOperations(state, { emergency: isCleanup || isExemptControlCall });
-      const chargeReceipt = isExemptControlCall
-        ? { exempt: true }
+      const chargeReceipt = isBudgetExemptCall
+        ? { exempt: true, reason: 'control-plane' }
         : chargeWithCleanupPolicy(state, callerId, classification, cleanArgs?.control === 'takeover');
       const now = new Date().toISOString();
       const opId = randomUUID();

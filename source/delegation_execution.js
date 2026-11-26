@@ -362,6 +362,7 @@ export async function runManagedToolExecution({ mgr, toolName, rawArgs, executio
     investigationId: research?.id || null,
     experimentId: research?.exp || null,
     stepIndex: research?.step ?? null,
+    commandPath: execution?.ig5CommandPath === 'slash-read',
     checkPreconditions: research ? () => {
       if (!mgr.rootInvestigations) {
         fail('ROOT_INVESTIGATION_UNAVAILABLE', 'Root investigation store is not initialized on this manager');

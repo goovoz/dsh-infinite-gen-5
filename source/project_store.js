@@ -6,6 +6,12 @@ import { normalizeHex } from './address_ref.js';
 import { captureAttachmentLease, probeAttachmentLease, processCreationIdentity, validAttachmentLease } from './attachment_lease.js';
 
 const SCHEMA_VERSION = 1;
+// Stale-lock tombstones are load-bearing only while a delayed contender from the
+// same moment could still act on the owner it read. Beyond that window they are
+// pure garbage, and every write minted one forever (23k+ accumulated per store).
+const TOMBSTONE_PREFIX = '.projects-stale-lock-';
+const TOMBSTONE_KEEP = 32;
+const TOMBSTONE_MIN_AGE_MS = 60 * 60 * 1000;
 const clone = value => value === undefined ? undefined : structuredClone(value);
 const canonicalPath = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
 let ownProcessIdentity;
@@ -76,7 +82,40 @@ export class ProjectStore {
     this.lockFile = path.join(this.root, 'projects.lock');
     fs.mkdirSync(this.root, { recursive: true });
     if (ownProcessIdentity === undefined) ownProcessIdentity = processIdentity(process.pid);
+    this._tombstonesPruned = false;
     this._read();
+  }
+
+  /**
+   * Bound the tombstone directory. Runs once per store instance while the caller
+   * already owns the live lock, so nothing here races a real writer. The newest
+   * TOMBSTONE_KEEP entries are never touched, and nothing younger than
+   * TOMBSTONE_MIN_AGE_MS is touched either: a delayed contender that read an
+   * owner has a millisecond-to-minute window, not an hour.
+   */
+  _pruneTombstones() {
+    if (this._tombstonesPruned) return;
+    this._tombstonesPruned = true;
+    try {
+      const entries = fs.readdirSync(this.root, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && entry.name.startsWith(TOMBSTONE_PREFIX));
+      if (entries.length <= TOMBSTONE_KEEP) return;
+      const candidates = [];
+      for (const entry of entries) {
+        const full = path.join(this.root, entry.name);
+        let stat;
+        try { stat = fs.lstatSync(full); } catch { continue; }
+        if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+        candidates.push({ full, mtimeMs: stat.mtimeMs });
+      }
+      if (candidates.length <= TOMBSTONE_KEEP) return;
+      candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const now = Date.now();
+      for (const victim of candidates.slice(TOMBSTONE_KEEP)) {
+        if (now - victim.mtimeMs < TOMBSTONE_MIN_AGE_MS) continue;
+        try { fs.rmSync(victim.full, { recursive: true, force: true }); } catch { /* maintenance is best-effort */ }
+      }
+    } catch { /* never block a metadata write on maintenance */ }
   }
 
   _read() {
@@ -138,7 +177,7 @@ export class ProjectStore {
       finally { fs.closeSync(fd); }
       for (let attempt = 0; attempt < 3; attempt++) {
         if (fs.existsSync(this.lockFile) && !this._recoverLock()) break;
-        try { fs.renameSync(claim, this.lockFile); return owner; }
+        try { fs.renameSync(claim, this.lockFile); this._pruneTombstones(); return owner; }
         catch (error) {
           if (!['EPERM', 'EACCES', 'EEXIST', 'ENOTEMPTY', 'ENOENT'].includes(error.code)) throw error;
         }

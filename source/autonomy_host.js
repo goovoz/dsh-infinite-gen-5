@@ -311,17 +311,25 @@ export function installAutonomyHost(ctx, { cfg, getManager }) {
       openHumanTurnBySession.set(session.id, false);
       const reason = event.data?.reason;
       const abortedKind = reason?.kind === 'aborted' ? (reason.reason?.kind || 'user') : null;
-      if (abortedKind && ['user', 'parent'].includes(abortedKind) && agent && mgr?.coordination) {
-        try { mgr.coordination.acceptCancel(agent, `turn-aborted-${abortedKind}`); } catch { /* ignore */ }
+      // A stop latches only when a root human actually stopped something in flight.
+      //  - idle root: nothing to cancel, and the latch would poison the whole business surface;
+      //  - subagent abort ('parent' or a child's own turn): that run is not a root-human stop and
+      //    must never lock the parent's ledger. A cancelled child dispatch still settles through
+      //    its own aborted signal at the serial control point.
+      if (abortedKind === 'user' && mgr?.coordination && agent && isRootAgent(ctx, agent)) {
+        try {
+          mgr.coordination.acceptCancel(agent, `turn-aborted-${abortedKind}`, { requireInFlight: true });
+        } catch { /* ignore */ }
       }
       return;
     }
 
     if (event.type === 'goal/change') {
       const op = event.data?.operation;
-      if (['pause', 'clear'].includes(op) && agent && mgr?.coordination) {
-        try { mgr.coordination.acceptCancel(agent, `host-goal-${op}`); } catch { /* ignore */ }
-      } else if (['resume', 'create'].includes(op) && agent && mgr?.coordination) {
+      if (['resume', 'create'].includes(op) && agent && mgr?.coordination) {
+        // Explicit host resume/create is the only host action that lifts a latch.
+        // `pause` and `clear` are neither: pausing stops host rounds and clearing deletes a goal,
+        // and treating them as cancellations made every user attempt to recover lock the root again.
         try { mgr.coordination.resumeControlGeneration(agent, `host-goal-${op}`); } catch { /* ignore */ }
         if (op === 'resume' && event.data?.goal?.id && mgr) {
           try {

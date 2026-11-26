@@ -181,7 +181,9 @@ export function installWorkflow(ctx, { cfg, mgr, definitions, formatError = (err
     if (invocation.signal?.aborted) throw new Error('IG5 命令已取消');
     const definition = catalog.get(name);
     if (!definition) throw new Error(`IG5 tool is unavailable: ${name}`);
-    return definition.execute(args, { agent: invocation.agent, signal: invocation.signal });
+    // A slash read is typed by the human, so it carries its own authority: the managed
+    // wrapper must not refuse it because the model's business dispatch was cancelled.
+    return definition.execute(args, { agent: invocation.agent, signal: invocation.signal, ig5CommandPath: 'slash-read' });
   }
 
   const command = {
