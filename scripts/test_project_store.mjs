@@ -419,5 +419,13 @@ test('stale-lock tombstones are bounded: old ones are pruned, young ones still g
   assert.equal(fs.existsSync(path.join(young, 'owner.json')), true);
   // The unreleased live lock is never a prune candidate.
   assert.ok(fs.existsSync(store.file));
-  store.open(target);
+
+  // A long-lived instance mints one tombstone per write; the periodic re-prune keeps
+  // dropping the ones past the guard window, so the directory tracks recent write rate
+  // instead of total history (an aged tombstone is never immortal).
+  for (let index = 0; index < 70; index += 1) store.open(target);
+  const afterWrites = fs.readdirSync(root).filter(name => name.startsWith('.projects-stale-lock-'));
+  assert.ok(aged.every(dir => !fs.existsSync(dir)), 'every aged tombstone is eventually pruned');
+  assert.ok(afterWrites.length <= 32 + 70, `tombstones after 70 further writes: ${afterWrites.length}`);
+  assert.equal(fs.existsSync(young), true, 'a tombstone younger than the age window is never pruned');
 });

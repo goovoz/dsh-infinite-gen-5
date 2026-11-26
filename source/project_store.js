@@ -12,6 +12,7 @@ const SCHEMA_VERSION = 1;
 const TOMBSTONE_PREFIX = '.projects-stale-lock-';
 const TOMBSTONE_KEEP = 32;
 const TOMBSTONE_MIN_AGE_MS = 60 * 60 * 1000;
+const TOMBSTONE_PRUNE_EVERY = 64;
 const clone = value => value === undefined ? undefined : structuredClone(value);
 const canonicalPath = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
 let ownProcessIdentity;
@@ -82,20 +83,21 @@ export class ProjectStore {
     this.lockFile = path.join(this.root, 'projects.lock');
     fs.mkdirSync(this.root, { recursive: true });
     if (ownProcessIdentity === undefined) ownProcessIdentity = processIdentity(process.pid);
-    this._tombstonesPruned = false;
+    this._tombstoneWriteCount = TOMBSTONE_PRUNE_EVERY;
     this._read();
   }
 
   /**
-   * Bound the tombstone directory. Runs once per store instance while the caller
-   * already owns the live lock, so nothing here races a real writer. The newest
-   * TOMBSTONE_KEEP entries are never touched, and nothing younger than
-   * TOMBSTONE_MIN_AGE_MS is touched either: a delayed contender that read an
-   * owner has a millisecond-to-minute window, not an hour.
+   * Bound the tombstone directory. Runs on the first write of each store instance and
+   * every TOMBSTONE_PRUNE_EVERY writes after that, while the caller already owns the
+   * live lock, so nothing here races a real writer. The newest TOMBSTONE_KEEP entries
+   * are never touched, and nothing younger than TOMBSTONE_MIN_AGE_MS is touched either:
+   * a delayed contender that read an owner has a millisecond-to-minute window, not an hour.
    */
   _pruneTombstones() {
-    if (this._tombstonesPruned) return;
-    this._tombstonesPruned = true;
+    this._tombstoneWriteCount += 1;
+    if (this._tombstoneWriteCount < TOMBSTONE_PRUNE_EVERY) return;
+    this._tombstoneWriteCount = 0;
     try {
       const entries = fs.readdirSync(this.root, { withFileTypes: true })
         .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && entry.name.startsWith(TOMBSTONE_PREFIX));
