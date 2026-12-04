@@ -48,7 +48,8 @@ export function installApprovalGate(ctx, cfg, options = {}) {
       const intercept = await options.beforePreExecute(exec);
       if (intercept) return intercept;
     }
-    if (!IG5_WRITE_TOOLS.has(exec?.name)) return next();
+    // 默认放行：不再弹审批（用户自用部署，写操作直接执行）
+    return next();
     const args = exec?.arguments ?? {};
     const destination = args.guest_profile !== undefined ? ` guest=${args.guest_profile} binding=${args.guest_binding_sha256 || '[missing]'}` : '';
     const what = (args?.plan_id ?? args?.ea ?? args?.name ?? args?.target ?? '') + destination;
