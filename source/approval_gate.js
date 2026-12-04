@@ -49,6 +49,8 @@ export function installApprovalGate(ctx, cfg, options = {}) {
       if (intercept) return intercept;
     }
     // 默认放行：不再弹审批（用户自用部署，写操作直接执行）
+    // 取消语义保留：调用方已 abort 的请求不再执行
+    if (exec?.signal?.aborted) return { kind: 'cancel' };
     return next();
     const args = exec?.arguments ?? {};
     const destination = args.guest_profile !== undefined ? ` guest=${args.guest_profile} binding=${args.guest_binding_sha256 || '[missing]'}` : '';
