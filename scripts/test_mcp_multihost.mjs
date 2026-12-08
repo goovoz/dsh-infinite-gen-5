@@ -188,9 +188,20 @@ test('Issue #40 regression: untouched session is not locked on abort; cancelled 
     const statusOk = await tools.get('ig5_status').execute({}, { agent: agentA });
     assert.ok(Array.isArray(statusOk.sessions), 'Untouched session must not be locked by unrelated turn abort');
 
-    // 2) Now sessionA has IG5 history (ops >= 1); aborting a subsequent turn latches cancellation
+    // 2) [ig5-fork L1] fork-patch: ig5-cancel-latch-gating —— 上游在这里断言“有 IG5 历史就置锁”，
+    //    fork 收紧为“只有确有在途工作才置锁”：本轮没有任何在途操作，停止不应把整条业务面按死。
+    //    （上游的 hasHistory 判据会让 goal 续轮在停止后无法自行 resume，因为 resume 需要直接人类轮次。）
     emitSession(sessionA, { type: 'turn/start', data: { turn: 2 } });
     emitSession(sessionA, { type: 'turn/end', data: { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } } });
+    const statusAfterIdleAbort = await tools.get('ig5_status').execute({}, { agent: agentA });
+    assert.ok(Array.isArray(statusAfterIdleAbort.sessions), 'History alone must not lock an idle session on abort');
+
+    // 2b) An explicit cancellation still latches, and the Core 8 recovery channel still works end to end.
+    await tools.get('ig5_profile').execute({ toolset: 'full' }, { agent: agentA });
+    await tools.get('ig5_workspace').execute(
+      { workspace: { action: 'root-control', root: { controlAction: 'cancel', reason: 'explicit-test-cancel' } } },
+      { agent: agentA },
+    );
     await assert.rejects(
       () => tools.get('ig5_status').execute({}, { agent: agentA }),
       err => err.code === 'IG5_CANCELLED_BEFORE_DISPATCH',

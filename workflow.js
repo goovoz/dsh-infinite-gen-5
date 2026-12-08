@@ -181,7 +181,9 @@ export function installWorkflow(ctx, { cfg, mgr, definitions, formatError = (err
     if (invocation.signal?.aborted) throw new Error('IG5 命令已取消');
     const definition = catalog.get(name);
     if (!definition) throw new Error(`IG5 tool is unavailable: ${name}`);
-    return definition.execute(args, { agent: invocation.agent, signal: invocation.signal });
+    // [ig5-fork L1] fork-patch: ig5-cancel-latch-gating —— 斜杠只读命令由人类手打，携带自身授权，
+    // 不该因为模型的业务派发被取消而一起被拒（同一动作此前两条路径两种结果）。
+    return definition.execute(args, { agent: invocation.agent, signal: invocation.signal, ig5CommandPath: 'slash-read' });
   }
 
   const command = {

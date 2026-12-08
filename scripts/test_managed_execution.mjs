@@ -364,4 +364,29 @@ test('budget exhaustion pre-reserves owner cleanup slot without enlarging cap, a
   assert.equal(postAssess.workState, 'stopped');
   assert.equal(postAssess.stopReason, 'user-cancelled');
   assert.equal(postAssess.assessment, 'partial');
+
+  // Under the latch, business dispatch is refused at the managed entry point itself...
+  await assert.rejects(
+    () => runManagedToolExecution({
+      mgr: h.mgr, toolName: 'ig5_status', rawArgs: {}, execution: { agent: h.owner }, runCore: async () => ({ ok: true }),
+    }),
+    err => err.code === 'IG5_CANCELLED_BEFORE_DISPATCH'
+      && err.message.includes('root-owner')
+      && /collaboration/.test(String(err.message)),
+  );
+  // ...while the whole documented recovery path is reachable from that same entry point,
+  // on an exhausted budget: switch to full, then lift the latch.
+  let switchRan = false;
+  await runManagedToolExecution({
+    mgr: h.mgr, toolName: 'ig5_profile', rawArgs: { toolset: 'full' }, execution: { agent: h.owner },
+    runCore: async () => { switchRan = true; return { ok: true, toolset: 'full' }; },
+  });
+  assert.equal(switchRan, true, 'toolset switching must survive the latch and the exhausted budget');
+  await runManagedToolExecution({
+    mgr: h.mgr, toolName: 'ig5_workspace',
+    rawArgs: { workspace: { action: 'root-control', root: { controlAction: 'resume' } } },
+    execution: { agent: h.owner },
+    runCore: async cleanArgs => runWorkspace(h.mgr, h.cfg, cleanArgs, { agent: h.owner }),
+  });
+  assert.equal(h.mgr.coordination.controlStatus(h.owner).cancelled, false, 'explicit resume lifts the latch');
 });

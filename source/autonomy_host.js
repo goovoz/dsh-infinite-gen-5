@@ -311,24 +311,30 @@ export function installAutonomyHost(ctx, { cfg, getManager }) {
       openHumanTurnBySession.set(session.id, false);
       const reason = event.data?.reason;
       const abortedKind = reason?.kind === 'aborted' ? (reason.reason?.kind || 'user') : null;
-      if (abortedKind && ['user', 'parent'].includes(abortedKind) && agent && mgr?.coordination) {
-        try {
-          const coordOpts = { allowLocalFallback: agent.session === undefined };
-          const status = mgr.coordination.controlStatus(agent, coordOpts);
-          const rootTask = resolveRootStore(mgr)?.latestForSession?.(status.rootId || agent.id);
-          if (status.hasHistory || (status.cleanupReservations && status.cleanupReservations.length > 0) || rootTask) {
-            mgr.coordination.acceptCancel(agent, `turn-aborted-${abortedKind}`, coordOpts);
-          }
-        } catch { /* ignore */ }
+      if (abortedKind && agent && mgr?.coordination) {
+        // [ig5-fork L1] fork-patch: ig5-cancel-latch-gating —— 只在「根人类真的停掉了在途工作」时置锁：
+        //  - 空闲根：没有可取消之物，置锁只会毒化整条业务面（上游用 hasHistory 兜，但用过一次 IG5 的会话
+        //    依然会被空闲停止锁死）；
+        //  - 子智能体轮次中止（reason 'parent'，或子会话自己的轮次）：那是父级权限，不是根人类停止；
+        //    被中止的子派发由自己的 abort 信号在派发控制点结算。
+        if (abortedKind === 'user' && isRootAgent(ctx, agent)) {
+          try {
+            mgr.coordination.acceptCancel(agent, `turn-aborted-${abortedKind}`, {
+              allowLocalFallback: agent.session === undefined,
+              requireInFlight: true,
+            });
+          } catch { /* ignore */ }
+        }
       }
       return;
     }
 
     if (event.type === 'goal/change') {
       const op = event.data?.operation;
-      if (['pause', 'clear'].includes(op) && agent && mgr?.coordination) {
-        try { mgr.coordination.acceptCancel(agent, `host-goal-${op}`); } catch { /* ignore */ }
-      } else if (['resume', 'create'].includes(op) && agent && mgr?.coordination) {
+      if (['resume', 'create'].includes(op) && agent && mgr?.coordination) {
+        // [ig5-fork L1] fork-patch: ig5-cancel-latch-gating —— `pause` / `clear` 不再当作取消来源：
+        // 暂停只是停宿主续轮、清除是删一个目标，与 IG5 业务派发无关；旧行为下 /goal create 解锁、
+        // /goal pause|clear 立刻重新置锁，用户越"恢复"锁得越死。
         try { mgr.coordination.resumeControlGeneration(agent, `host-goal-${op}`); } catch { /* ignore */ }
         if (op === 'resume' && event.data?.goal?.id && mgr) {
           try {
