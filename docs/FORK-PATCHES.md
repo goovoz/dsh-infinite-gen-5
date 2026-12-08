@@ -40,10 +40,13 @@ git show upstream/master:source/delegation_control.js | grep -n -A8 "isExemptCon
 
 | 日期 | 上游版本 | 退役的补丁片段 | 依据 |
 |---|---|---|---|
+| 2026-12-08 | v1.6.0 | 整个 `approval_gate: 默认放行写操作（自用部署免审批）` 补丁（fork 提交 `cee81d6` / `35dd950` / `c6fcc97`，含重写的 `scripts/test_approval_gate.mjs`） | 上游 1.6.0 新增 `resolveApprovalMode()`：默认 `auto` 直接把 14 个写/动态调试工具交给宿主派发、不发任何审批请求，`IG5_APPROVAL_MODE=strict` 可切回旧行为；上游 `scripts/test_approval_gate.mjs` 已含 “default full-auto mode dispatches all 14 write and dynamic-debug tools without prompting” 断言。归档分支 `fork-archive/approval-bypass-20261208` |
 | 2026-12-08 | v1.6.0 | `ig5-cancel-latch-gating` 的四个片段：①`ig5_profile{toolset}` 豁免 ②`diagnose()` 的 `control` 段 ③错误文本补 `rootId`/`cancelAcceptedAt` ④`failCancelled()` 统一错误构造 | 上游 `delegation_control.js` 已有 `isPureToolsetSwitch` 豁免、`diagnose().control`、`root=…at=…` 错误文本与 `recoveryActions`；重复保留只会在同一行反复冲突 |
 | 2026-12-08 | v1.6.0 | `ig5-cancel-latch-gating` 的「`ig5_profile{toolset}` 预算豁免」拆层 | 上游把纯 `toolset` 切换同时从计费与锁存中豁免，fork 的 `isBudgetExemptControlCall` 层不再需要 |
 
 退役前的可回滚点：`git branch -f fork-archive/<patch-id>-<日期> <退役前 HEAD>` 并推送；恢复用 `git cherry-pick`。
+
+**已知遗留（上游，未修）**：`auto` 模式下 `describeOperation()` 的显示上限判据仍在放行前执行，因此参数大到无法完整显示的写操作会被以「cannot be reviewed in full」拒绝——auto 模式并不显示参数，这条拒绝在此模式下没有意义。属上游 papercut，未在 fork 里加补丁；需要时是三行改动（把 auto 判定提到 `complete` 判据之前）。
 
 ## 5. 同步流程（每次上游发版）
 
