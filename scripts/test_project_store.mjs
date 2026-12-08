@@ -394,3 +394,38 @@ test('not-yet-created database paths through a directory alias cannot obtain two
   store.bumpRevision(first.attachmentId); store.closeAttachment(first.attachmentId);
   assert.equal(attach(store, identity, 'B', { databasePath: path.join(alias, 'future.db') }).dbRevision, 1);
 });
+
+test('stale-lock tombstones are bounded: old ones are pruned, young ones still guard contenders', t => {
+  const { target, root, store } = fixture(t);
+  const old = Date.now() / 1000 - 7200;
+  const aged = [];
+  for (let index = 0; index < 40; index += 1) {
+    const dir = path.join(root, `.projects-stale-lock-${randomUUID()}`);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'owner.json'), '{}');
+    fs.utimesSync(dir, old, old);
+    aged.push(dir);
+  }
+  // A tombstone minted moments ago is still inside the race window it exists for.
+  const young = path.join(root, `.projects-stale-lock-${randomUUID()}`);
+  fs.mkdirSync(young);
+  fs.writeFileSync(path.join(young, 'owner.json'), '{}');
+
+  store.open(target); // first metadata write owns the lock and runs the one-shot prune
+
+  const left = fs.readdirSync(root).filter(name => name.startsWith('.projects-stale-lock-'));
+  assert.ok(left.length <= 34, `tombstones left: ${left.length}`);
+  assert.equal(fs.existsSync(young), true, 'a young tombstone must survive the prune');
+  assert.equal(fs.existsSync(path.join(young, 'owner.json')), true);
+  // The unreleased live lock is never a prune candidate.
+  assert.ok(fs.existsSync(store.file));
+
+  // A long-lived instance mints one tombstone per write; the periodic re-prune keeps
+  // dropping the ones past the guard window, so the directory tracks recent write rate
+  // instead of total history (an aged tombstone is never immortal).
+  for (let index = 0; index < 70; index += 1) store.open(target);
+  const afterWrites = fs.readdirSync(root).filter(name => name.startsWith('.projects-stale-lock-'));
+  assert.ok(aged.every(dir => !fs.existsSync(dir)), 'every aged tombstone is eventually pruned');
+  assert.ok(afterWrites.length <= 32 + 70, `tombstones after 70 further writes: ${afterWrites.length}`);
+  assert.equal(fs.existsSync(young), true, 'a tombstone younger than the age window is never pruned');
+});
