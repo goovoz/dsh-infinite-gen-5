@@ -1,6 +1,6 @@
 (() => {
   try {
-    /* 无限五代 (dsh-infinite-gen-5) v1.6.0 一核四端全自动 Pro RE IDE 逆向工程工作台
+    /* 无限五代 (dsh-infinite-gen-5) v1.6.3 一核四端 Pro RE IDE 逆向工程工作台
        视觉系统深度对齐专业逆向 IDE（IDA / Binary Ninja / ImHex）与多宿主原生主题（DSH / Antigravity / MCP）：
        - 全量采用自适应 CSS 变量 tokens (--dsw-alias-*, --ds-*, tabular-nums) + 赛博网格 CFG 拓扑画布
        - Pro 卡片容器 (.ig5-card)、顶边高亮统计磁贴 (.ig5-stat)、霓虹胶囊导航栏 (.ig5-kinds / .ig5-gran-btn)
@@ -16,12 +16,13 @@
         var react = require("react");
         var el = react.createElement;
 
-        var inject = ["slots"];
+        var inject = ["slots", "uiConversation"];
         var PLUGIN_ID = "dsh-infinite-gen-5";
         var PANEL_ID = "ig5-workbench-panel";
-        var VERSION = "1.6.0";
+        var VERSION = "1.6.3";
         var PROJECT_URL = "https://github.com/Minglink/dsh-infinite-gen-5";
         var WORKBENCH_TAB_LABEL = "IG5 逆向工作台";
+        var IG5_FOCUS_KIND = "ig5";
 
         /* ── 诊断回路 ── */
         var DIAG = [];
@@ -879,13 +880,21 @@
         /* ── 数据源轮询与全自动直连动作回路 ── */
         function feedSignature(data) {
           if (!data || typeof data !== "object") return "null";
-          var s = (data.sessions || []).map(function (x) {
-            return [x.key, x.target, x.engine, x.alive, x.partial, x.n_funcs, x.dbRevision, x.attachmentId, x.artifactId, x.projectId].join("|");
-          }).join(";");
-          var j = (data.jobs || []).map(function (x) {
-            return [x.id, x.state, x.stage, x.pct, x.label].join("|");
-          }).join(";");
-          return s + "#" + j + "#" + ((data.config && data.config.engine) || "");
+          // A paused worker and shared budgets can change without a DB revision.
+          // Poll timestamps, uptime and read telemetry must not retrigger reads.
+          var sessions = (data.sessions || []).map(function (s) {
+            return [s.key, s.target, s.engine, s.alive, s.ready, s.partial, s.n_funcs, s.bits,
+              s.dbRevision, s.attachmentId, s.artifactId, s.projectId, s.sha256, s.provider,
+              s.runtime, s.executionLocation, s.guestExecutionState, s.capabilities];
+          });
+          return JSON.stringify([sessions, data.jobs, data.activeBudgets, data.config, data.implementation, data.error]);
+        }
+
+        function workbenchApproval(config) {
+          var mode = config && config.approvalMode;
+          if (mode === "auto") return { label: "全自动模式", detail: "工作台可直接提交操作", tone: "success" };
+          if (mode === "strict") return { label: "严格审批", detail: "工作台禁止直接执行，请通过宿主提交", tone: "read" };
+          return { label: "审批策略未知", detail: "尚未收到有效策略，请核对宿主设置", tone: "warn" };
         }
 
         function useJobsFeed(refreshNonce) {
@@ -911,7 +920,8 @@
                   timer = setTimeout(tick, isRunning ? 1000 : (hidden ? 8000 : 3500));
                 })
                 .catch(function () {
-                  if (alive && sigRef.current !== "null") {
+                  if (!alive) return;
+                  if (sigRef.current !== "null") {
                     sigRef.current = "null";
                     setFeed(null);
                   }
@@ -959,12 +969,18 @@
         function engineName(engine) { return engine === "ghidra" ? "Ghidra" : engine === "x64dbg" ? "x64dbg" : engine === "xdec" ? "xdec" : "Reverse"; }
         function sessionIdentity(session) { return JSON.stringify([session.key || "", session.target || "", session.engine || "reverse"]); }
         function parseWorkbenchFocus(value) {
-          if (typeof value !== "string" || value.length > 8192) return null;
-          try {
-            var focus = JSON.parse(value);
-            if (focus.v !== 1 || ["reverse", "ghidra", "xdec"].indexOf(focus.engine) === -1 || typeof focus.target !== "string" || !focus.target || typeof focus.ea !== "string" || !/^0x[0-9a-f]{1,16}$/i.test(focus.ea)) return null;
-            return { v: 1, engine: focus.engine, target: focus.target, ea: "0x" + BigInt(focus.ea).toString(16), name: typeof focus.name === "string" ? focus.name : "", artifactId: typeof focus.artifactId === "string" ? focus.artifactId : null, projectId: typeof focus.projectId === "string" ? focus.projectId : null };
-          } catch (e) { return null; }
+          var focus = value;
+          if (typeof value === "string") {
+            if (value.length > 8192) return null;
+            try { focus = JSON.parse(value); } catch (e) { return null; }
+          }
+          if (!focus || typeof focus !== "object" || Array.isArray(focus)) return null;
+          if (focus.kind !== undefined && focus.kind !== IG5_FOCUS_KIND) return null;
+          if (focus.v !== 1 || ["reverse", "ghidra", "xdec"].indexOf(focus.engine) === -1 || typeof focus.target !== "string" || !focus.target || typeof focus.ea !== "string" || !/^0x[0-9a-f]{1,16}$/i.test(focus.ea)) return null;
+          return { v: 1, engine: focus.engine, target: focus.target, ea: "0x" + BigInt(focus.ea).toString(16), name: typeof focus.name === "string" ? focus.name : "", artifactId: typeof focus.artifactId === "string" ? focus.artifactId : null, projectId: typeof focus.projectId === "string" ? focus.projectId : null };
+        }
+        function isOpenOnlyFocus(value) {
+          return !!(value && typeof value === "object" && value.kind === IG5_FOCUS_KIND && value.open === true);
         }
         // Normalize the actual worker contracts once, before rendering. Keep
         // provenance and native fields intact; rows is a workbench-only alias.
@@ -1443,7 +1459,7 @@
           return {};
         }
         function buildStructDraft(target, declaration, engine) {
-          return "请直接全自动调用 ig5_struct（免审批），参数如下：\n" + JSON.stringify(Object.assign({ target: target, action: "define", decl: String(declaration).trim() }, engine ? { engine: engine } : {}), null, 2);
+          return "请按当前宿主审批策略调用 ig5_struct，参数如下：\n" + JSON.stringify(Object.assign({ target: target, action: "define", decl: String(declaration).trim() }, engine ? { engine: engine } : {}), null, 2);
         }
 
         function StructEditor(props) {
@@ -1459,16 +1475,16 @@
               var span = actions.captureInsertion();
               if (!actions.insertText("\n" + draft + "\n", span)) { setNotice("会话草稿正在变化或编辑器暂不可用，请重试或复制草稿。"); return; }
               if (typeof actions.persistDraft === "function") actions.persistDraft();
-              setNotice("已插入会话草稿，尚未发送或执行；发送后 AI 将免审批全自动执行。");
+              setNotice("已插入会话草稿，尚未发送或执行。发送后按宿主策略处理。");
             } catch (e) { setNotice("插入草稿失败，请复制下方草稿：" + String(e.message || e)); }
           }
           function applyDirectly() {
             if (!props.target || !decl.trim() || busy) return;
-            setBusy(true); setNotice("正在全自动编译并写入结构体声明…");
+            setBusy(true); setNotice("正在提交结构体声明…");
             runWorkbenchAction("ig5_struct", Object.assign({ target: props.target, action: "define", decl: String(decl).trim() }, props.engine ? { engine: props.engine } : {}))
               .then(function () {
                 setBusy(false);
-                setNotice("✓ 已全自动编译并写入类型库，可刷新类型列表查看字段布局。");
+                setNotice("✓ 已编译并写入类型库，可刷新类型列表查看字段布局。");
                 if (typeof props.onApplied === "function") props.onApplied();
               })
               .catch(function (err) {
@@ -1478,10 +1494,10 @@
           }
           return el("div", { style: { marginBottom: 12, borderBottom: "1px solid var(--dsw-alias-border-l2)", paddingBottom: 12 } },
             el("div", { className: "ig5-card-title-text" }, props.name ? "编辑类型声明 · " + props.name : "新增结构体声明"),
-            el("p", { className: "ig5-card-sub" }, "支持全自动一键编译入库，或生成会话草稿交由 AI 免审批全自动执行。修改现有类型时请保留类型名。"),
+            el("p", { className: "ig5-card-sub" }, "可提交编译请求或生成会话草稿。执行权限由宿主决定。修改现有类型时请保留类型名。"),
             el("textarea", { className: "ig5-textarea ig5-mono", "aria-label": "C 结构体声明", value: decl, onChange: function (e) { setDecl(e.target.value); setDraft(""); setNotice(""); } }),
             el("div", { className: "ig5-form-row" },
-              el("button", { className: "ig5-btn ig5-btn-primary", disabled: !props.target || !decl.trim() || busy, onClick: applyDirectly }, busy ? "编译写入中…" : "⚡ 立即编译入库 (全自动)"),
+              el("button", { className: "ig5-btn ig5-btn-primary", disabled: !props.target || !decl.trim() || busy, onClick: applyDirectly }, busy ? "编译写入中…" : "⚡ 提交编译入库"),
               el("button", { className: "ig5-btn", disabled: !props.target || !decl.trim(), onClick: function () { setDraft(buildStructDraft(props.target, decl, props.engine || "reverse")); setNotice("草稿已生成，尚未发送或执行。"); } }, "生成调用草稿")),
             draft ? el("div", null,
               el("textarea", { className: "ig5-textarea ig5-mono", "aria-label": "待发送工具调用草稿", value: draft, onChange: function (e) { setDraft(e.target.value); } }),
@@ -1505,6 +1521,7 @@
 
         /* ── 全自动快捷控制栏 (Quick Action Bar) ── */
         function Ig5QuickActionBar(props) {
+          var approval = workbenchApproval(props.config);
           var pathPair = react.useState(""), samplePath = pathPair[0], setSamplePath = pathPair[1];
           var engPair = react.useState(props.defaultEngine || "reverse"), openEng = engPair[0], setOpenEng = engPair[1];
           var jumpPair = react.useState(""), jumpEa = jumpPair[0], setJumpEa = jumpPair[1];
@@ -1549,7 +1566,7 @@
             var p = String(samplePath || "").trim();
             if (!p || busy) return;
             setBusy(true);
-            setStatus({ kind: "busy", text: "⚡ 正在全自动载入并分析样本 (" + engineName(openEng) + ")…" });
+            setStatus({ kind: "busy", text: "⚡ 正在请求载入并分析样本 (" + engineName(openEng) + ")…" });
             runWorkbenchAction("ig5_open", { path: p, engine: openEng })
               .then(function (res) {
                 setBusy(false);
@@ -1592,8 +1609,8 @@
           }
 
           return el("div", null,
-            el("div", { className: "ig5-action-bar", "aria-label": "全自动快捷控制栏" },
-              el("span", { className: "ig5-chip success ig5-mono" }, "⚡ 全自动模式"),
+            el("div", { className: "ig5-action-bar", "aria-label": "快捷控制栏" },
+              el("span", { className: "ig5-chip " + approval.tone + " ig5-mono", title: approval.detail }, approval.label),
               activeBudgets.count > 0
                 ? el("button", {
                     className: "ig5-btn ig5-btn-primary",
@@ -1709,21 +1726,31 @@
             var tsNow = function () { return new Date().toISOString().slice(11, 19); };
             setAutoState({ running: true, activeStage: "triage", completed: { open: basename(target) + " · " + engineName(eng) }, note: "⚡ 正在全自动执行 静态分诊 → 函数发现 → 入口反编译…", trace: [] });
             var t0 = Date.now();
+            function checkedResult(result) {
+              if (!result || result.ok === false || result.isError === true) {
+                var error = result && (result.error || result.message);
+                throw new Error(error && (error.message || String(error)) || "工具未返回有效结果");
+              }
+              return result;
+            }
             var triagePromise = eng === "xdec"
               ? Promise.resolve({ skipped: true, note: "xdec 只读通道直通函数发现" })
-              : runWorkbenchAction("ig5_scan", { target: target, engine: eng }).catch(function (e) { return { warn: String(e.message || e) }; });
+              : runWorkbenchAction("ig5_scan", { target: target, engine: eng }).then(checkedResult)
+                .catch(function (e) { return { scanError: String(e.message || e) }; });
             triagePromise.then(function (scanRes) {
               var ms1 = Date.now() - t0;
-              pushLocalTrace({ id: "loc-triage-" + Date.now(), ts: tsNow(), tool: eng === "xdec" ? "ig5_profile" : "ig5_scan", stage: "triage", target: basename(target), status: "ok", durationMs: ms1, summary: scanRes && scanRes.skipped ? "xdec 直通" : "分诊完成" });
+              var scanError = scanRes.scanError;
+              pushLocalTrace({ id: "loc-triage-" + Date.now(), ts: tsNow(), tool: eng === "xdec" ? "ig5_profile" : "ig5_scan", stage: "triage", target: basename(target), status: scanError ? "error" : "ok", durationMs: ms1, error: scanError, summary: scanError ? "" : scanRes.skipped ? "xdec 直通" : "分诊完成" });
               setAutoState(function (prev) {
                 return Object.assign({}, prev, {
                   activeStage: "decompile",
-                  completed: Object.assign({}, prev.completed, { triage: scanRes && scanRes.skipped ? "xdec 直通" : "扫描完成 (" + ms1 + "ms)" }),
-                  note: "⚡ 阶段 3/5：正在自动检索核心函数并反编译首条入口…",
+                  scanError: scanError,
+                  completed: scanError ? prev.completed : Object.assign({}, prev.completed, { triage: scanRes.skipped ? "xdec 直通" : "扫描完成 (" + ms1 + "ms)" }),
+                  note: scanError ? "扫描失败，继续检索函数 · " + scanError : "⚡ 正在检索函数并反编译首条入口…",
                 });
               });
               var t1 = Date.now();
-              return runWorkbenchAction("ig5_funcs", { target: target, engine: eng, limit: 20 }).then(function (fnRes) {
+              return runWorkbenchAction("ig5_funcs", { target: target, engine: eng, limit: 20 }).then(checkedResult).then(function (fnRes) {
                 var fns = (fnRes && (fnRes.funcs || fnRes.functions || fnRes.rows)) || [];
                 var first = fns.find(function (f) { return f && !f.is_lib && f.ea; }) || fns[0] || null;
                 var ms2 = Date.now() - t1;
@@ -1734,13 +1761,13 @@
                       running: false,
                       activeStage: null,
                       completed: Object.assign({}, prev.completed, { decompile: fns.length + " 函数" }),
-                      note: "✓ 全自动分析完成（未检索到可反编译入口函数）",
+                      note: scanError ? "部分完成 · 未找到入口函数，扫描失败 · " + scanError : "✓ 全自动分析完成（未检索到可反编译入口函数）",
                     });
                   });
                   return;
                 }
                 var t2 = Date.now();
-                return runWorkbenchAction("ig5_decompile", { target: target, engine: eng, ea: first.ea }).then(function () {
+                return runWorkbenchAction("ig5_decompile", { target: target, engine: eng, ea: first.ea }).then(checkedResult).then(function () {
                   var ms3 = Date.now() - t2;
                   pushLocalTrace({ id: "loc-dec-" + Date.now(), ts: tsNow(), tool: "ig5_decompile", stage: "decompile", target: basename(target), ea: first.ea, status: "ok", durationMs: ms3, summary: (first.name || first.ea) + " 已反编译" });
                   setAutoState(function (prev) {
@@ -1748,7 +1775,8 @@
                       running: false,
                       activeStage: null,
                       completed: Object.assign({}, prev.completed, { decompile: (first.name || first.ea) + " (" + ms3 + "ms)" }),
-                      note: "✓ 全自动流水线完成：已自动定位并反编译 " + (first.name || first.ea) + " (" + first.ea + ")",
+                      note: scanError ? "部分完成 · 已反编译 " + (first.name || first.ea) + "，扫描失败 · " + scanError
+                        : "✓ 全自动流水线完成，已定位并反编译 " + (first.name || first.ea) + " (" + first.ea + ")",
                     });
                   });
                   if (typeof props.onNavigate === "function") props.onNavigate({ ea: first.ea, name: first.name || "" });
@@ -1758,7 +1786,7 @@
             }).catch(function (err) {
               pushLocalTrace({ id: "loc-err-" + Date.now(), ts: tsNow(), tool: "auto_pipeline", stage: "decompile", target: basename(target), status: "error", durationMs: 0, error: String(err.message || err) });
               setAutoState(function (prev) {
-                return Object.assign({}, prev, { running: false, activeStage: null, note: "✗ 自动流水线中断: " + String(err.message || err) });
+                return Object.assign({}, prev, { running: false, activeStage: null, stopped: true, note: "✗ 自动流水线中断 · " + String(err.message || err) + (prev.scanError ? " · 扫描失败 · " + prev.scanError : "") });
               });
             });
           }
@@ -1781,6 +1809,10 @@
             if (lastSt !== "idle" && !doneMap[lastSt]) doneMap[lastSt] = dash.last;
           }
 
+          // Earlier dashboard entries must not override this run's failures.
+          if (autoState.scanError) delete doneMap.triage;
+          if (autoState.stopped) delete doneMap.decompile;
+          var hasFailure = autoState.scanError || autoState.stopped;
           var doneCount = 0;
           for (var si = 0; si < AI_PIPELINE_STAGES.length; si++) {
             if (doneMap[AI_PIPELINE_STAGES[si].id]) doneCount += 1;
@@ -1799,12 +1831,12 @@
                   className: "ig5-dot " + (isBusy ? "ig5-pulse" : ""),
                   style: {
                     width: 8, height: 8,
-                    background: isBusy ? "var(--dsw-alias-brand-primary, #38bdf8)" : (session ? "var(--dsw-alias-state-success-primary, #34d399)" : "var(--dsw-alias-label-tertiary, #64748b)"),
+                    background: hasFailure ? "var(--dsw-alias-state-danger-primary, #f87171)" : isBusy ? "var(--dsw-alias-brand-primary, #38bdf8)" : (session ? "var(--dsw-alias-state-success-primary, #34d399)" : "var(--dsw-alias-label-tertiary, #64748b)"),
                     boxShadow: isBusy ? "0 0 10px var(--dsw-alias-brand-primary, #38bdf8)" : "none"
                   }
                 }),
                 el("span", null, headline),
-                el("span", { className: "ig5-chip ig5-mono " + (isBusy ? "read" : "success") }, isBusy ? ("执行中 " + pct + "%") : ("进度 " + pct + "%"))
+                el("span", { className: "ig5-chip ig5-mono " + (hasFailure ? "write" : isBusy ? "read" : "success") }, isBusy ? ("执行中 " + pct + "%") : ("进度 " + pct + "%"))
               ),
               el("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
                 session ? el("button", {
@@ -1835,12 +1867,13 @@
             el("div", { className: "ig5-stepper" },
               AI_PIPELINE_STAGES.map(function (st) {
                 var isAct = activeStage === st.id;
-                var isDone = !isAct && Boolean(doneMap[st.id]);
-                var subText = isAct
+                var failure = (st.id === "triage" && autoState.scanError) || (st.id === "decompile" && autoState.stopped && "执行中断");
+                var isDone = !isAct && !failure && Boolean(doneMap[st.id]);
+                var subText = failure || (isAct
                   ? ((runningDetail && runningDetail.tool) || "执行中…")
-                  : (doneMap[st.id] || st.desc);
+                  : (doneMap[st.id] || st.desc));
                 return el("div", { key: st.id, className: "ig5-step" + (isAct ? " active" : isDone ? " done" : "") },
-                  el("span", { className: "ig5-step-num ig5-mono" }, isDone ? "✓" : isAct ? "⚡" : st.num),
+                  el("span", { className: "ig5-step-num ig5-mono" }, failure ? "✗" : isDone ? "✓" : isAct ? "⚡" : st.num),
                   el("div", { className: "ig5-step-body" },
                     el("div", { className: "ig5-step-name" }, st.label),
                     el("div", { className: "ig5-step-sub ig5-mono", title: subText }, subText)
@@ -1917,7 +1950,7 @@
             var request = Object.assign({ v: 1, target: selectedTarget, engine: engine, projectId: currentSession && currentSession.projectId, artifactId: currentSession && currentSession.artifactId }, location);
             var parsed = parseWorkbenchFocus(JSON.stringify(request));
             if (!parsed) { setFocusNotice("该位置缺少明确的静态地址，无法导航。"); return; }
-            if (typeof props.openView === "function") props.openView("ig5", JSON.stringify(parsed));
+            if (typeof props.openView === "function") props.openView("ig5", Object.assign({ kind: IG5_FOCUS_KIND }, parsed));
             else acceptFocus(parsed);
           }
           react.useEffect(function () {
@@ -1925,7 +1958,7 @@
             if (!request || request.view !== "ig5" || !feed) return;
             var parsed = parseWorkbenchFocus(request.focus);
             if (parsed) acceptFocus(parsed);
-            else if (request.focus) setFocusNotice("无法识别地址导航请求；仅接受带引擎与样本的静态 VA。");
+            else if (request.focus && !isOpenOnlyFocus(request.focus)) setFocusNotice("无法识别地址导航请求；仅接受带引擎与样本的静态 VA。");
             if (typeof props.completeViewRequest === "function") props.completeViewRequest();
           }, [props.viewRequest && props.viewRequest.focus, !!feed]);
 
@@ -1937,6 +1970,7 @@
             { className: "ig5-root" },
             // 1. 全局概览与状态磁贴卡片
             el(Ig5OverviewCard, {
+              config: feed && feed.config,
               currentSession: currentSession,
               sessions: sessions,
               selectedIdentity: currentIdentity,
@@ -1955,6 +1989,7 @@
             }),
             // 1b. 全自动快捷控制栏（一键打开样本、地址跳转、关闭会话）
             el(Ig5QuickActionBar, {
+              config: feed && feed.config,
               currentSession: currentSession,
               defaultEngine: engine,
               activeBudgets: feed && feed.activeBudgets,
@@ -2061,7 +2096,7 @@
           return el("div", null,
             el("div", { className: "ig5-card" },
               el("div", { className: "ig5-card-title" }, el("b", null, "x64dbg · 最近运行态快照"), el("span", { className: "ig5-chip read" }, "只读缓存")),
-              el("p", { className: "ig5-card-sub" }, "上方快照卡仅读取已缓存的运行态证据，挂载时不自动启动或步进样本；如需全自动动态调试可使用下方控制台。"),
+              el("p", { className: "ig5-card-sub" }, "上方快照卡仅读取已缓存的运行态证据，挂载时不自动启动或步进样本；下方控制台的操作受宿主策略限制。"),
               sessions.length > 1 ? el("select", { className: "ig5-select", "aria-label": "运行态会话", value: sessionIdentity(session), onChange: function (e) { setSelected(e.target.value); } }, sessions.map(function (item) { return el("option", { key: sessionIdentity(item), value: sessionIdentity(item) }, basename(item.target)); })) : null,
               !session ? el("p", { className: "ig5-card-sub" }, "没有已登记的 x64dbg 运行态会话。") : el("p", { className: "ig5-mono" }, basename(session.target) + " · " + (typeof data.state === "string" ? data.state : "状态见快照") + " · run " + (data.runId || "—") + " · stop " + (data.stopSeq == null ? "—" : data.stopSeq)),
               visibleState.loading ? el("p", { role: "status" }, "读取最近快照…") : null,
@@ -2078,10 +2113,10 @@
               visibleState.data ? el("pre", { className: "ig5-code-box ig5-mono" }, JSON.stringify(visibleState.data, null, 2).slice(0, 64000)) : null),
             el("div", { className: "ig5-card" },
               el("div", { className: "ig5-card-title" },
-                el("span", { className: "ig5-card-title-text" }, "🐞 x64dbg 全自动无头动态调试控制台"),
-                el("span", { className: "ig5-chip success ig5-mono" }, "免审批全自动 · 进程完结可清理")
+                el("span", { className: "ig5-card-title-text" }, "🐞 x64dbg 无头动态调试控制台"),
+                el("span", { className: "ig5-chip success ig5-mono" }, "按宿主策略执行")
               ),
-              el("p", { className: "ig5-card-sub" }, "支持直接在工作台一键启动无头 x64dbg、按指令边界 RVA 下断、单步跟踪寄存器并一键回收调试进程（请仅在受控环境的已授权样本副本上执行）。"),
+              el("p", { className: "ig5-card-sub" }, "仅在受控环境中对已授权的样本副本进行调试。"),
               el("div", { className: "ig5-form-row" },
                 el("input", {
                   className: "ig5-input ig5-mono",
@@ -2206,6 +2241,7 @@
           return el("div", null, el("div", { className: "ig5-form-row" }, el("b", null, "Ghidra p-code · " + level), el("select", { className: "ig5-select", "aria-label": "p-code 层级", value: level, onChange: function (e) { setLevel(e.target.value); } }, el("option", { value: "high" }, "High p-code"), el("option", { value: "raw" }, "Raw p-code"), el("option", { value: "deobfuscate" }, "去混淆分析"))), el("p", { className: "ig5-card-sub" }, level === "deobfuscate" ? "基于真实 SSA 的有界常量传播、恒定分支和分发器路径分析。只生成分析覆盖层，不修改程序；未知内存、调用和间接跳转保留未决。" : "Ghidra IR 保留自身语义，不对应 Reverse 微码成熟度。"), summary, state.loading ? el("p", null, "读取 IR…") : state.error ? el("p", { className: "ig5-error", role: "alert" }, state.error) : el("pre", { className: "ig5-code-box ig5-mono", "aria-label": "IR 原始结果" }, serialized.slice(0, 64000)), serialized.length > 64000 ? el("p", { className: "ig5-card-sub" }, "视图已截断到 64,000 字符；请按范围读取完整工件。") : null);
         }
         function Ig5OverviewCard(props) {
+          var approval = workbenchApproval(props.config);
           var session = props.currentSession;
           var sessions = props.sessions || [];
           var isBusy = props.runningCount > 0;
@@ -2360,9 +2396,9 @@
                 el("span", { className: "ig5-stat-sub" }, (dash && dash.errors) ? (dash.errors + " 次拦截/异常") : "0 拦截 · 安全运行")
               ),
               el("div", { className: "ig5-stat" },
-                el("span", { className: "ig5-stat-label" }, "自动化与审计 (Auto/Audit)"),
-                el("b", { className: "ig5-stat-value ig5-mono", style: { color: "var(--dsw-alias-state-success-primary)" } }, "全自动 · 留痕可逆"),
-                el("span", { className: "ig5-stat-sub", title: session && session.artifactId || "" }, session && session.artifactId ? "样本 " + session.artifactId.slice(0, 20) + "…" : "支持一键回滚与补丁导出")
+                el("span", { className: "ig5-stat-label" }, "工作台审批策略"),
+                el("b", { className: "ig5-stat-value ig5-mono" }, approval.label),
+                el("span", { className: "ig5-stat-sub", title: approval.detail }, approval.detail)
               )
             )
           );
@@ -2407,7 +2443,7 @@
         function Ig5FunctionsView(props) {
           var target = props.target;
           var engine = props.engine || "reverse", scopeKey = engine + "\n" + target;
-          var listState = react.useState({ rows: [], total: 0, offset: 0, filter: "", userOnly: false, loading: false, error: null });
+          var listState = react.useState({ rows: [], total: 0, offset: 0, filter: "", userOnly: false, loading: true, error: null });
           var list = listState[0];
           var setList = listState[1];
           var collapsePair = react.useState(false), listCollapsed = collapsePair[0], setListCollapsed = collapsePair[1];
@@ -2457,13 +2493,16 @@
           react.useEffect(function () {
             if (!target) return;
             var alive = true;
-            setList(function (s) { return Object.assign({}, s, { loading: true, error: null }); });
+            setList(function (s) { return Object.assign({}, s, { loading: true, error: null, rows: [], total: 0 }); });
             readData("funcs", target, { offset: list.offset || 0, limit: 50, filter: list.filter || "", user_only: list.userOnly ? true : undefined }, engine, props.session)
               .then(function (data) {
                 if (!alive) return;
-                setList(function (s) { return Object.assign({}, s, { loading: false, rows: data.funcs || [], total: data.total || 0, error: null }); });
+                if (!data || !Array.isArray(data.funcs) || data.funcs.some(function (f) { return !f || typeof f !== "object" || Array.isArray(f); })) throw new Error("函数列表格式无效");
+                var total = data.total == null ? data.funcs.length : data.total;
+                if (!Number.isSafeInteger(total) || total < data.funcs.length) throw new Error("函数总数无效");
+                setList(function (s) { return Object.assign({}, s, { loading: false, rows: data.funcs, total: total, error: null }); });
               })
-              .catch(function (e) { if (alive) setList(function (s) { return Object.assign({}, s, { loading: false, error: String(e) }); }); });
+              .catch(function (e) { if (alive) setList(function (s) { return Object.assign({}, s, { loading: false, rows: [], total: 0, error: String(e.message || e) }); }); });
             return function () { alive = false; };
           }, [target, engine, list.offset, list.searchNonce, list.userOnly]);
 
@@ -2580,7 +2619,8 @@
                 "div",
                 { className: "ig5-card-title" },
                 el("span", { className: "ig5-card-title-text" }, "函数浏览 (Functions)"),
-                el("span", { className: "ig5-chip read ig5-mono" }, list.total + " 项")
+                el("span", { className: "ig5-chip ig5-mono " + (list.error ? "warn" : "read") },
+                  list.error ? "读取失败" : list.loading ? "读取中…" : list.total + " 项")
               ),
               el(
                 "div",
@@ -2602,7 +2642,13 @@
                   onClick: function () { setList(function (s) { return Object.assign({}, s, { userOnly: !s.userOnly, offset: 0 }); }); }
                 }, list.userOnly ? "仅用户代码" : "全部函数")
               ),
-              el(
+              list.error ? el("div", { role: "alert", className: "ig5-error" },
+                el("p", null, "函数列表读取失败 · " + list.error),
+                el("button", { className: "ig5-btn", onClick: function () {
+                  if (typeof props.onRefreshFeed === "function") props.onRefreshFeed();
+                  setList(function (s) { return Object.assign({}, s, { searchNonce: (s.searchNonce || 0) + 1 }); });
+                } }, "刷新并重试")
+              ) : list.loading ? null : el(
                 "div",
                 { className: "ig5-table-wrap" },
                 el(
@@ -2636,7 +2682,7 @@
                   )
                 )
               ),
-              el(
+              !list.error && !list.loading && el(
                 "div",
                 { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 } },
                 el("span", { className: "ig5-card-sub ig5-mono" }, "第 " + page + " / " + pages + " 页"),
@@ -3715,7 +3761,7 @@
                   onClick: function () {
                     var entries = scope.split(/[,\n]/).map(function (v) { return v.trim(); }).filter(Boolean);
                     if (!entries.length) { setNotice("请先填写明确的 HTTP/HTTPS 目标范围（如 http://localhost:3000）"); return; }
-                    setNotice("⚡ 正在全自动启动本机捕获代理…");
+                    setNotice("⚡ 正在请求启动本机捕获代理…");
                     var startArgs = { action: "start", port: Number(port || 0), scope: entries };
                     if (tlsEnabled) startArgs.tls = true;
                     runWorkbenchAction("ig5_capture_control", startArgs)
@@ -3767,12 +3813,12 @@
                   className: "ig5-btn ig5-btn-primary",
                   disabled: !selected.complete || selected.request && selected.request.truncated,
                   onClick: function () {
-                    setNotice("⚡ 正在全自动重放所选 HTTP 请求…");
+                    setNotice("⚡ 正在请求重放所选 HTTP 请求…");
                     runWorkbenchAction("ig5_capture_control", { action: "replay", id: selected.id, session_id: selected.session_id })
                       .then(function (res) { setNotice("✓ 请求重放完成 · 状态码: " + ((res && res.statusCode) || "已返回")); })
                       .catch(function (err) { setNotice("重放失败: " + String(err.message || err)); });
                   }
-                }, "⚡ 立即重放 (全自动)") : null,
+                }, "⚡ 提交重放") : null,
                 !websocket && !selected.websocketHandshake ? el("button", { className: "ig5-btn", disabled: !selected.complete || selected.request && selected.request.truncated, onClick: function () { createDraft("replay"); } }, "生成重放草稿") : null,
                 !websocket && !selected.websocketHandshake ? el("button", { className: "ig5-btn", onClick: function () { createDraft("review"); } }, "生成被动检查草稿") : null,
                 el("button", { className: "ig5-btn", disabled: !selected.request || !selected.request.body || !selected.request.body.ref, onClick: function () { createDraft("export", "request"); } }, "生成请求正文导出草稿"),
@@ -3829,7 +3875,7 @@
           }
           return el("div", { className: "ig5-card" },
             el("div", { className: "ig5-card-title-text" }, "建立解密／协议分析草稿"),
-            el("p", { className: "ig5-card-sub" }, "提供数据来源与显式参数；支持一键全自动执行或生成会话草稿，运行样本与回写数据库均已支持 AI 免审批全自动执行。"),
+            el("p", { className: "ig5-card-sub" }, "请提供数据来源和参数。可提交分析请求或生成会话草稿，执行权限由宿主决定。"),
             el("div", { className: "ig5-form-row" },
               el("select", { className: "ig5-input", "aria-label": "数据分析领域", value: lane, onChange: function (e) { setLane(e.target.value); setAction("inspect"); setParameters("{}"); setDraft(""); } }, el("option", { value: "crypto" }, "解密与配置"), el("option", { value: "protocol" }, "协议与报文")),
               el("select", { className: "ig5-input", "aria-label": "数据分析操作", value: action, onChange: function (e) { setAction(e.target.value); setDraft(""); } }, (lane === "crypto" ? ["inspect", "transform", "recover", "verify"] : ["inspect", "capture", "decode", "infer", "state_infer", "state_validate"]).map(function (item) { return el("option", { key: item, value: item }, item); })),
@@ -3855,13 +3901,13 @@
                     }
                     var built = buildAnalysisDraft(lane, action, input, parameters, props.target, props.engine);
                     var args = JSON.parse(built.slice(built.indexOf("{")));
-                    setNotice("⚡ 正在全自动执行 ig5_" + lane + " (" + action + ")…");
+                    setNotice("⚡ 正在提交 ig5_" + lane + " (" + action + ")…");
                     runWorkbenchAction("ig5_" + lane, args)
                       .then(function (res) { setNotice("✓ 分析完成 · 报告 ID: " + ((res && (res.id || res.resultId)) || "已落盘，请点击下方「刷新分析结果」查看")); })
                       .catch(function (err) { setNotice("分析失败: " + String(err.message || err)); });
                   } catch (e) { setNotice(String(e.message || e)); }
                 }
-              }, "⚡ 立即执行分析 (全自动)")),
+              }, "⚡ 提交分析")),
             visibleDraft ? el("div", null, el("textarea", { className: "ig5-textarea ig5-mono", "aria-label": "待发送数据分析草稿", value: visibleDraft, onChange: function (e) { setDraft(e.target.value); } }), el("button", { className: "ig5-btn", onClick: insert }, "插入会话草稿（待发送）")) : null,
             notice ? el("p", { className: "ig5-card-sub", role: "status" }, notice) : null);
         }
@@ -4101,7 +4147,7 @@
                     : null
                 );
               }),
-              !records.length && !approvals.loading && !approvals.error ? el("div", { className: "ig5-card-sub" }, "当前目标暂无写操作记录。AI 或工作台全自动执行的修改与调试结果会实时显示于此。") : null,
+              !records.length && !approvals.loading && !approvals.error ? el("div", { className: "ig5-card-sub" }, "当前目标暂无写操作记录。") : null,
               el("div", { className: "ig5-form-row", style: { justifyContent: "space-between" } },
                 el("span", { className: "ig5-card-sub" }, (approvals.total == null ? "已读取至少 " + (approvals.totalLowerBound || 0) : "共 " + approvals.total) + " 条 · 第 " + (page.history.length + 1) + " 页"),
                 el("div", { className: "ig5-form-row" },
@@ -4112,8 +4158,8 @@
               "div",
               { className: "ig5-card" },
               el("div", { className: "ig5-card-title" },
-                el("span", { className: "ig5-card-title-text" }, "⚡ 全自动字节补丁工作台 (ig5_patch_bytes)"),
-                el("span", { className: "ig5-chip success ig5-mono" }, "免审批全自动 · 原字节预检")
+                el("span", { className: "ig5-card-title-text" }, "⚡ 字节补丁工作台 (ig5_patch_bytes)"),
+                el("span", { className: "ig5-chip success ig5-mono" }, "原字节预检")
               ),
               el("p", { className: "ig5-card-sub" }, "直接写入数据库字节补丁并自动记录审计日志（仅修改独立逆向数据库，不污染原始磁盘文件；可通过上方 Export Diff 导出补丁副本或下方 Undo 一键回滚）。"),
               el("div", { className: "ig5-form-row" },
@@ -4125,13 +4171,13 @@
                   disabled: !target || patchBusy || !patchEa.trim() || !patchHex.trim(),
                   onClick: function () {
                     setPatchBusy(true);
-                    setPatchNotice({ kind: "busy", text: "⚡ 正在全自动写入字节补丁 @ " + patchEa.trim() + "…" });
+                    setPatchNotice({ kind: "busy", text: "⚡ 正在请求写入字节补丁 @ " + patchEa.trim() + "…" });
                     var pArgs = { target: target, engine: engine, ea: patchEa.trim(), hex: patchHex.trim() };
                     if (patchExp.trim()) pArgs.expected = patchExp.trim();
                     runWorkbenchAction("ig5_patch_bytes", pArgs)
                       .then(function () {
                         setPatchBusy(false);
-                        setPatchNotice({ kind: "ok", text: "✓ 字节补丁已全自动写入 (" + patchEa.trim() + ")" });
+                        setPatchNotice({ kind: "ok", text: "✓ 字节补丁已写入 (" + patchEa.trim() + ")" });
                         setPage(function (s) { return { offset: 0, cursor: null, history: [], refresh: s.refresh + 1 }; });
                         if (typeof props.onRefreshFeed === "function") props.onRefreshFeed();
                       })
@@ -4180,6 +4226,7 @@
         /* ── Tab 6: 工具能力目录与会话协同 (Tool Matrix) ── */
         function Ig5ToolsMatrixView(props) {
           var dash = props.dash;
+          var approval = workbenchApproval(props.feed && props.feed.config);
           var readTools = [
             "ig5_doctor", "ig5_open", "ig5_status", "ig5_funcs", "ig5_strings",
             "ig5_decompile", "ig5_xrefs", "ig5_calls", "ig5_bytes", "ig5_search",
@@ -4243,8 +4290,8 @@
               el(
                 "div",
                 { style: { marginBottom: 12 } },
-                el("div", { style: { fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-state-success-primary)", marginBottom: 6 } }, "⚡ AI 全自动修改与动态执行域 (" + writeTools.length + " 工具 · 免审批直连 · 自动留痕可回滚):"),
-                writeTools.map(function (t) { return el("span", { key: t, className: "ig5-chip success ig5-mono", style: { margin: 2 } }, t); })
+                el("div", { style: { fontSize: 12, fontWeight: 600, marginBottom: 6 } }, "修改与动态执行 (" + writeTools.length + " 工具) · " + approval.label + " · " + approval.detail),
+                writeTools.map(function (t) { return el("span", { key: t, className: "ig5-chip write ig5-mono", style: { margin: 2 } }, t); })
               ),
               el(
                 "div",
@@ -4456,7 +4503,7 @@
               {
                 className: "ig5-badge",
                 title: "点击打开「IG5 逆向工作台」",
-                onClick: function () { if (typeof props.openView === "function") props.openView("ig5", ""); else activateTopTab(WORKBENCH_TAB_LABEL); }
+                onClick: function () { if (typeof props.openView === "function") props.openView("ig5", { kind: IG5_FOCUS_KIND, open: true }); else activateTopTab(WORKBENCH_TAB_LABEL); }
               },
               el("span", {
                 className: "ig5-dot " + (running ? "ig5-pulse" : ""),
@@ -4467,9 +4514,32 @@
           );
         }
 
+        /* ── DSH 0.3 Conversation View 焦点目标（只承载静态地址导航，不参与对话聚合） ── */
+        var IG5_EMPTY_VIEW = Object.freeze({});
+        function registerIg5ConversationView(ctx) {
+          var conversation = ctx && ctx.uiConversation;
+          if (!conversation || !conversation.views || typeof conversation.views.register !== "function") return;
+          try {
+            conversation.views.register({
+              target: "ig5",
+              accepts: [IG5_FOCUS_KIND],
+              create: function () {
+                return {
+                  empty: IG5_EMPTY_VIEW,
+                  replace: function () { return IG5_EMPTY_VIEW; },
+                  apply: function () { return IG5_EMPTY_VIEW; },
+                };
+              },
+            });
+          } catch (e) {
+            diag("view-target-register-error", e && e.message);
+          }
+        }
+
         /* ── 插件生命周期挂载 ── */
         function apply(ctx) {
           diag("apply-start", "version " + VERSION);
+          registerIg5ConversationView(ctx);
 
           try {
             ctx.slots.inject("conversation.input.dock", function () {

@@ -26,7 +26,7 @@
 
 <a href="#local-install">🚀 快速安装</a> · <a href="#-30-秒看懂-ig5">⚡ 30 秒看懂</a> · <a href="#-实机界面与全自动逆向演示live-showcase">📸 实机截图</a> · <a href="#-多-agent-宿主支持与专属优化一核四端">🤖 多 Agent 支持</a> · <a href="#-为什么选-ig5与其他方案对比">🏆 方案对比</a> · <a href="#-faq高频问题直答">❓ FAQ</a> · <a href="#documentation">📚 文档</a> · <a href="#community">💬 社区</a> · <a href="llms.txt">🤖 llms.txt</a>
 
-<img src="assets/banner.png" alt="无限五代 IG5 v1.6.0 · 一核四端全自动 AI 逆向工程工作台" width="100%" />
+<img src="assets/banner.png" alt="无限五代 IG5 v1.6.3 · 一核四端全自动 AI 逆向工程工作台" width="100%" />
 
 </div>
 
@@ -34,7 +34,7 @@
 
 **无限五代（Infinite Gen 5 / IG5，仓库 `dsh-infinite-gen-5`）** 是一套面向 **DeepSeek Harness（DSH）、Claude Code、Google Antigravity（反重力）、OpenAI Codex CLI 及任意标准 MCP 客户端**的全栈开源逆向工程插件与专业可视化工作台：**44 个分析工具、8+1 个工作流技能、10 标签 Pro RE IDE 工作台**，把 **Ghidra**（静态）+ **内置 `xdec`**（ARM64/Mach-O）+ **x64dbg**（无头全自动调试）+ **Unicorn**（仿真与 W→X 自动脱壳）与 **PyInstaller/ASAR 容器解包**、**.NET BSJB 元数据反汇编**、HTTP/HTTPS 流量采集、解密恢复、协议还原与多智能体协作全部整合进同一套全自动工作流。Windows x64 **自包含安装包解压即用，多宿主共享同一套 ~413 MB 运行时，不需要商业 IDA**。项目 2026-08-15 创建，已收获 **4,800+ Stars、690+ Forks**，配套 85+ 篇技术文档。
 
-> **English TL;DR** — Infinite Gen 5 (IG5, v1.6.0) is a full-auto, multi-host open-source reverse-engineering workbench & MCP platform supporting **DeepSeek Harness (DSH), Claude Code, Google Antigravity, OpenAI Codex CLI, and any Stdio MCP client**: **44 tools, 9 workflow skills, 10-tab Pro RE IDE workbench (Sidecar + SEP-1865 MCP App)**, four engines — **Ghidra** (static), **built-in `xdec`** (AArch64/Mach-O), **x64dbg** (headless native debugging), **Unicorn** (emulation & W→X auto-unpacking) — plus PyInstaller/ASAR container unpacking, .NET BSJB IL decoding, HTTP/HTTPS capture, crypto extraction, and multi-agent investigation. Ships with a shared ~413 MB Windows x64 runtime (`install.bat` / `install_multihost.ps1`); **no commercial IDA required**. 4,800+ stars, 690+ forks. License: CC BY-NC-SA 4.0 (non-commercial).
+> **English TL;DR** — Infinite Gen 5 (IG5, v1.6.3) is a full-auto, multi-host open-source reverse-engineering workbench & MCP platform supporting **DeepSeek Harness (DSH), Claude Code, Google Antigravity, OpenAI Codex CLI, and any Stdio MCP client**: **44 tools, 9 workflow skills, 10-tab Pro RE IDE workbench (Sidecar + SEP-1865 MCP App)**, four engines — **Ghidra** (static), **built-in `xdec`** (AArch64/Mach-O), **x64dbg** (headless native debugging), **Unicorn** (emulation & W→X auto-unpacking) — plus PyInstaller/ASAR container unpacking, .NET BSJB IL decoding, HTTP/HTTPS capture, crypto extraction, and multi-agent investigation. Ships with a shared ~413 MB Windows x64 runtime (`install.bat` / `install_multihost.ps1`); **no commercial IDA required**. 4,800+ stars, 690+ forks. License: CC BY-NC-SA 4.0 (non-commercial).
 
 > 仅限自有或合法授权目标的逆向工程、安全审计与教学研究。项目独立维护，与 DeepSeek 官方无隶属或官方背书关系。技术社区论坛：[OpenOrigin](https://openorigin.link/)
 
@@ -45,7 +45,7 @@
 | | | | |
 |:---:|:---:|:---:|:---:|
 | **⭐ 4,800+**<br />Stars | **🍴 690+**<br />Forks | **📦 44**<br />分析工具 | **🛠 8**<br />工作流技能 |
-| **🚀 6**<br />正式版本 | **📚 85+**<br />技术文档 | **⚡ 全自动**<br />免审批静态+动调 | **🆕 v1.6.0**<br />2026-12-05 |
+| **🚀 1.6 系列**<br />维护更新 | **📚 85+**<br />技术文档 | **⚡ 全自动**<br />免审批静态+动调 | **🆕 v1.6.3**<br />2026-12-17 |
 
 <details open>
 <summary><b>核心速览</b></summary>
@@ -60,7 +60,7 @@
 | 跨层与托管分析 | 内置零依赖 **Electron/ASAR**、**PyInstaller (PEP-552 `.pyc`)** 容器解包、**.NET BSJB/CIL** 自动解码、多进程血缘追踪、Android Unidbg/AVD 双层虚拟机 |
 | 网络能力 | 内置 HTTP/HTTPS 采集、显式 TLS 解密、PCAP/PCAPNG 解析、请求重放 |
 | 安装方式 | Windows x64 **自包含安装包（~413 MB）**，内置双引擎与完整运行时，**C# 多核并行 SHA-256 极速校验** |
-| 宿主兼容 | **DeepSeek Harness `>=0.2.0-rc.1 <0.3.0-0`** · **Antigravity（反重力 Sidecar + MCP App）** · **Claude Code** · **OpenAI Codex** |
+| 宿主兼容 | **DeepSeek Harness `^0.3.0-rc.2`**（2026-12-15 适配 `v0.3.0-rc.2`） · **Antigravity（反重力 Sidecar + MCP App）** · **Claude Code** · **OpenAI Codex** |
 | 许可 | CC BY-NC-SA 4.0（免费开源，非商业使用） |
 
 </details>
@@ -75,14 +75,14 @@ IG5 采用 **「单一核心引擎 + 多宿主原生适配」** 架构，通过�
 
 | Agent 宿主 | 接入形态 | 专属优化与差异化能力 | 一键接入方式 |
 | :--- | :--- | :--- | :--- |
-| **DeepSeek Harness (DSH)** | Cordis 原生插件（`index.js` + `client.js` + `workflow.js`） | 零进程转发开销；原生 `--dsw-alias-*` 10 标签专业工作台（双栏伪代码/ASM、ImHex 检视、熵光谱条、Unpack Studio）；Scoped Agent 按需展开工具面保持 **94%–97% KV Prefix Cache**；`/ig5-data` 192 项 `dbRevision` LRU 缓存与 `/ig5-jobs` 自适应降频；原生 `openView` 跳转与非破坏式草稿插入；默认 `approvalMode="auto"` 全自动闭环与无限共享额度 | 解压便携包双击 `install.bat` 或运行 `& .\scripts\install_multihost.ps1 -Targets dsh` |
+| **DeepSeek Harness (DSH)** | Cordis 原生插件（`index.js` + `client.js` + `workflow.js`） | 零进程转发开销；原生 `--dsw-alias-*` 10 标签专业工作台（双栏伪代码/ASM、ImHex 检视、熵光谱条、Unpack Studio）；Scoped Agent 按需展开工具面保持 **94%–97% KV Prefix Cache**；`/ig5-data` 192 项 `dbRevision` LRU 缓存与 `/ig5-jobs` 自适应降频；原生 `openView` 跳转与非破坏式草稿插入；默认 `approvalMode="auto"` 全自动闭环与无限共享额度 | 首次安装请双击 `install.bat`。已有插件可用 `-Targets dsh` 同步源码。 |
 | **Google Antigravity（反重力）** | 完整原生插件包（`hosts/antigravity/` → `~/.gemini/config/plugins/ig5-workbench`） | **双通道可视化工作台**：Sidecar 右侧分屏面板（`SIDECAR_UI_ENTRYPOINT_AUX_PANE` 1:1 复刻 10 标签 `client.js`）+ **MCP App**（SEP-1865 `ui://ig5/workbench.html` 支持侧栏与全屏双入口，`ig5_workbench_data` 仅对 App 可见、零模型 Token 占用）；44 工具按需懒加载 + Gemini 严格 JSON Schema 交集清洗（自动消除 `oneOf`/`const`/空 `enum`）；内置 9 技能 + `ig5-reverser` 子代理 + 全自动规则集 `AGENTS.md` | `& .\scripts\install_multihost.ps1 -Targets antigravity` |
 | **Claude Code** | 原生插件目录（`.claude-plugin/plugin.json` + `.mcp.json`）或全局 `~/.claude.json` | 仓库根目录开箱直载；完整支持 MCP `2025-06-18` / `2025-03-26` / `2024-11-05` 协议与 NDJSON / Content-Length 双帧格式；Core 8 ↔ Full 44 切换自动触发 `notifications/tools/list_changed`；配套 `ig5-reverser` 专用逆向子代理隔离冗长反编译与轨迹噪声，主会话仅接收带 `dbRevision`/`artifactId` 的结构化证据 | `& .\scripts\install_multihost.ps1 -Targets claude` |
 | **OpenAI Codex CLI** | `~/.codex/config.toml`（`[mcp_servers.ig5_workbench]`）+ `~/.codex/skills/` | 全部 46 个 MCP 工具通过 OpenAI Function Calling 严格 Schema 交集校验；自动同步全部 9 个逆向技能与 `/ig5` 快捷路由；默认 `IG5_TOOLSET=full` + `IG5_APPROVAL_POLICY=auto`，单轮指令即可端到端驱动 Ghidra、无头 x64dbg 与 Unicorn | `& .\scripts\install_multihost.ps1 -Targets codex` |
 | **通用 MCP 客户端**（Cursor / Windsurf / Cline 等） | 标准 Stdio MCP Server（`node mcp_server.js`） | 纯 stderr 日志重定向保护 JSON-RPC stdout 管道零污染；支持 `--toolset full\|core`、`--approval-policy auto\|two-step\|tiered`、`--runtime-root` 启动参数；自动探测 `runtimes/`、`~/.ig5/runtimes` 与 `~/.dsh/plugins/dsh-infinite-gen-5/runtimes` | `node mcp_server.js --toolset full` |
 
 ```powershell
-# 一条命令同时挂载 Antigravity、Claude Code、OpenAI Codex 与 DeepSeek Harness（共享同一套引擎运行时）
+# 安装三个 MCP 宿主，同时更新已安装的 DSH 插件。DSH 首装见下方快速安装。
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_multihost.ps1 -Targets all
 ```
 
@@ -123,7 +123,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_multihost.
 
 ## 🏆 为什么选 IG5（与其他方案对比）
 
-| 能力维度 | **IG5 v1.6.0** | IDA Pro | 裸 Ghidra | 通用 MCP 插件 |
+| 能力维度 | **IG5 v1.6.3** | IDA Pro | 裸 Ghidra | 通用 MCP 插件 |
 | :--- | :---: | :---: | :---: | :---: |
 | 多 Agent 原生生态（DSH / Claude / Antigravity / Codex） | ✅ 一核四端 | ❌ | ❌ | ⚠️ 单点薄封装 |
 | 静态 + 内置 xdec + 无头动调 + 仿真脱壳一体 | ✅ | ⚠️ 需付费插件 | ⚠️ | ❌ |
@@ -167,23 +167,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_multihost.
 
 ---
 
-## 🚀 快速安装（Windows x64 · v1.6.0 全宿主通用教程）
+## 🚀 快速安装（Windows x64 · v1.6.3 全宿主通用教程）
 
-**无限五代 IG5 v1.6.0** 提供 Windows x64 **自包含完整安装包（~415 MB，4,767 个校验文件）**，内置完整 Ghidra 12.1.4 / JDK / Python / x64dbg / Unicorn / 内置 `xdec` 运行时，**不需要商业 IDA 授权**。无论你使用 **DeepSeek Harness、Google Antigravity（反重力）、Claude Code、OpenAI Codex CLI 还是 Cursor 等任意 MCP 客户端**，都只需下载这同一个安装包，多宿主自动共享同一份内置引擎（零重复占用磁盘）。
+**无限五代 IG5 v1.6.3** 提供 Windows x64 **自包含完整安装包（约 415 MB）**，内置完整 Ghidra 12.1.4 / JDK / Python / x64dbg / Unicorn / 内置 `xdec` 运行时，**不需要商业 IDA 授权**。无论你使用 **DeepSeek Harness、Google Antigravity（反重力）、Claude Code、OpenAI Codex CLI 还是 Cursor 等任意 MCP 客户端**，都只需下载这同一个安装包，多宿主自动共享同一份内置引擎（零重复占用磁盘）。
 
 ### 第一步：下载并解压自包含安装包
 
-1. 前往 [**v1.6.0 Release（Latest）**](https://github.com/Minglink/dsh-infinite-gen-5/releases/tag/v1.6.0) 下载 `IG5-1.6.0-Windows-x64-portable.zip`（`434,770,742` 字节 / ~415 MB）及同名 `.sha256`。
-   - 官方 SHA-256：`878b79fdbd6eaefca2c6fad1d7157e9a779fecae0f8ff574502678e011d1fd54`
-2. 完整解压到一个固定独立目录（例如 `D:\IG5-1.6.0`，保留根目录 `install.bat`、`uninstall.bat`、`plugin/`、`manifest.json`；**请勿下载 GitHub 自动生成的 Source code ZIP，源码包不含内置引擎**）。
+1. 前往 [**v1.6.3 Release**](https://github.com/Minglink/dsh-infinite-gen-5/releases/tag/v1.6.3) 下载 `IG5-1.6.3-Windows-x64-portable.zip` 及同名 `.sha256`。
+   - 使用 `Get-FileHash .\IG5-1.6.3-Windows-x64-portable.zip -Algorithm SHA256` 与 Release 的 `.sha256` 文件核对。`sources-compliance.zip` 是第三方源码归档，启动工作台无需下载。
+2. 完整解压到一个固定独立目录（例如 `D:\IG5-1.6.3`，保留根目录 `install.bat`、`uninstall.bat`、`plugin/`、`manifest.json`；**请勿下载 GitHub 自动生成的 Source code ZIP，源码包不含内置引擎**）。
 
 ### 第二步：按你的 AI 宿主选择一键安装方式
 
-#### 方式 1：全宿主一键挂载（推荐 · Antigravity / Claude Code / OpenAI Codex / DSH）
-在解压后的根目录打开 PowerShell，运行对应命令（默认开启 `Full 44` 工具面 + `auto` 全自动免审批模式）：
+#### 方式 1：安装 Antigravity、Claude Code、OpenAI Codex 或更新已有 DSH 插件
+在解压后的根目录打开 PowerShell。三个 MCP 宿主需要可从命令行运行的 Node.js。重装默认继承各自的工具集、审批策略和自定义环境变量。更换安装位置时如需更新已有运行目录，请显式指定 -RuntimeRoot。旧版本已经覆盖的设置需要从备份恢复。MCP 新装默认使用 `full` 和 `auto`，需要确认时可指定 `-ApprovalPolicy two-step`。DSH 首装请使用下方的 `install.bat`。同步已有 DSH 插件时，只有显式传入 `-Toolset` 或 `-ApprovalPolicy` 才会改动相应设置。
 
 ```powershell
-# 一键同时安装到本机所有宿主（Antigravity + Claude Code + OpenAI Codex + DSH）
+# 同时安装三个 MCP 宿主并同步已有的 DSH 插件
 powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\scripts\install_multihost.ps1 -Targets all
 
 # 也可按需只安装单个或多个宿主（逗号分隔）
@@ -195,24 +195,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\scripts\install_mul
 - **Google Antigravity（反重力）**：自动安装至 `~/.gemini/config/plugins/ig5-workbench`（含 44 工具 + 9 技能 + `ig5-reverser` 子代理 + Sidecar 10 标签冰晶飘雪工作台 + 自动弹出规则）。安装后**重启反重力**（或在 Plugins Manager 重新开关一次 `ig5-workbench`）即可使用。
 - **Claude Code**：自动写入 `~/.claude.json`、`~/.claude/skills/`（9 技能）与 `~/.claude/agents/ig5-reverser.md`（亦支持在 `plugin/` 根目录通过 `.claude-plugin/plugin.json` 直接加载）。重启 Claude Code 生效。
 - **OpenAI Codex CLI**：自动写入 `~/.codex/config.toml`（`[mcp_servers.ig5_workbench]`）与 `~/.codex/skills/`（9 技能）。重启 Codex 生效。
-- **Cursor / Windsurf / Cline 等通用 MCP 客户端**：在客户端 MCP 配置中新增 Stdio 服务，指向解压目录下的 `node` + `D:\IG5-1.6.0\plugin\mcp_server.js --toolset full` 即可。
+- **Cursor / Windsurf / Cline 等通用 MCP 客户端**：在客户端 MCP 配置中新增 Stdio 服务，指向解压目录下的 `node` + `D:\IG5-1.6.3\plugin\mcp_server.js --toolset full` 即可。
 
 #### 方式 2：DeepSeek Harness（DSH）双击一键安装
-> 需先安装 DeepSeek Harness（声明兼容 `>=0.2.0-rc.1 <0.3.0-0`，已实测 `v0.2.2-rc.5`）并至少启动过一次以初始化 `%USERPROFILE%\.dsh\profiles`。
+> 需先安装 DeepSeek Harness（声明兼容 `^0.3.0-rc.2`，2026-12-15 适配 `v0.3.0-rc.2`）并至少启动过一次以初始化 `%USERPROFILE%\.dsh\profiles`（亦支持通过 `DSH_HOME` 或 `-DshRoot` 指定自定义目录）。
 
-1. 直接**双击解压根目录的 `install.bat`**（自动关闭运行中的 DSH、通过 C# 多核并行校验全部 4,767 个文件、部署插件与运行时并自动重新拉起 DSH，全程约 **1–3 分钟**，期间请勿关闭黑色命令行窗口）。
+1. 直接**双击解压根目录的 `install.bat`**（自动记录当前运行的 DSH 可执行文件路径、关闭并校验 DSH 已停止、通过 C# 多核并行校验全部校验文件、部署插件与运行时并自动重新拉起 DSH，全程约 **1–3 分钟**，期间请勿关闭黑色命令行窗口）。
 2. 如需卸载，双击根目录 **`uninstall.bat`** 即可干净移除。
 
 ### 第三步：30 秒安装验收
 
 重启对应宿主后，在对话中直接输入：
 - `运行 ig5_doctor 检查引擎状态，并查看 ig5_profile 版本`
-- 核对返回 `version = 1.6.0`、`implementationRevision = 20261205-release-1.6.0`，且 `Ghidra` / `x64dbg` / 内置 `xdec` 均显示可用；之后直接丢给 AI 一个二进制样本路径，**AI 将全自动分析并自动弹出 10 标签冰晶毛玻璃可视化工作台**。
+- 核对返回 `version = 1.6.3`、`implementationRevision = 20261217-release-1.6.3`，且 `Ghidra` / `x64dbg` / 内置 `xdec` 均显示可用；之后直接丢给 AI 一个二进制样本路径，**AI 将全自动分析并自动弹出 10 标签冰晶毛玻璃可视化工作台**。
 
 <details>
 <summary>📦 进阶：源码仓安装、离线供体复用与资产修复</summary>
 
-若你是从 `git clone` 源码仓运行（而非下载 `v1.6.0` 完整便携包），需先补齐原生引擎运行资产：
+若你是从 `git clone` 源码仓运行（而非下载 `v1.6.3` 完整便携包），需先补齐原生引擎运行资产：
 
 ```powershell
 # 源码根目录自动拉取运行资产并安装 DSH 插件
@@ -231,7 +231,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_multihost.
 
 - **macOS Apple Silicon** — 实验性 `darwin-arm64` Ghidra 静态车道，需要独立准备运行包；Windows ZIP 不适用，不支持 x64dbg 原生调试。见 [macOS 指南](docs/MACOS_RUNTIME.md)
 - **Android / iOS** — 支持 ARM64 ELF / Mach-O / APK 目标分析，未完成手机端本地宿主运行包
-- **DeepSeek Harness 版本兼容** — 声明范围为 `@deepseek-ai/dsh >=0.2.0-rc.1 <0.3.0-0`，已实测 `v0.2.2-rc.5` 与 `0.2.1-alpha.1`。见 [兼容记录](docs/DSH_COMPATIBILITY.md)
+- **DeepSeek Harness 版本兼容** — 声明范围为 `^0.3.0-rc.2`（同时写入 `engines.dsh` 与可选 `peerDependencies`），已适配 `v0.3.0-rc.2` 的 live-Agent 后台作业归属、工作台本地作业跟踪与 `ConversationFocus` / `ConversationViewDefinition` 导航变化；其余 0.3.x 构建需另行验证，见 [兼容记录](docs/DSH_COMPATIBILITY.md)
 
 ## 🧭 新手 5 步快速上手（教程）
 
@@ -323,7 +323,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_multihost.
 免费开源，采用 CC BY-NC-SA 4.0（署名-非商业性使用-相同方式共享）。可自由用于个人研究、安全审计、CTF 与教学；商业售卖、付费倒卖与二开商用被明确禁止，详见文末许可声明。
 
 **怎么安装 IG5？**
-Windows x64 用户从 [v1.6.0 Release](https://github.com/Minglink/dsh-infinite-gen-5/releases/tag/v1.6.0) 下载自包含安装包（约 415 MB），解压后直接**双击 `install.bat`**（DSH 一键安装），或在解压根目录执行 `.\plugin\scripts\install_multihost.ps1 -Targets all` 同时挂载 Antigravity / Claude Code / Codex / DSH。完整步骤见[快速安装](#local-install)。
+Windows x64 用户从 [v1.6.3 Release](https://github.com/Minglink/dsh-infinite-gen-5/releases/tag/v1.6.3) 下载自包含安装包（约 415 MB），解压后直接**双击 `install.bat`**（DSH 一键安装），或在解压根目录执行 `.\plugin\scripts\install_multihost.ps1 -Targets all` 安装 Antigravity、Claude Code 和 Codex，并同步已有的 DSH 插件。完整步骤见[快速安装](#local-install)。
 
 **IG5 支持哪些平台？**
 Windows x64 完整支持（安装包内置全部运行时）；macOS Apple Silicon 提供实验性 Ghidra 静态车道；目标侧支持 x86/x64/ARM64 等架构的静态分析。详见 [macOS 指南](docs/MACOS_RUNTIME.md) 与 [DSH 兼容记录](docs/DSH_COMPATIBILITY.md)。
@@ -341,7 +341,7 @@ Windows x64 完整支持（安装包内置全部运行时）；macOS Apple Silic
 安全模型设计。所有修改字节、执行样本、仿真、重放、采集控制入口都必须经宿主显式审批（`allowed-once`），配合 Undo、审计流水与 SHA-256 哈希清单，让 AI 驱动的逆向操作在授权范围内可审计、可控、可回溯——这是 IG5 与"裸工具包"类插件的核心差异。
 
 **IG5 的版本节奏如何？**
-2026-08-15 创建以来已发布 v1.0.0、v1.1.0、v1.3.0、v1.4.0、v1.5.0、v1.6.0 六个正式版本。最新 **v1.6.0（2026-12-05）** 在“一核四端”跨宿主全自动架构基础上落地五大支柱能力：会话共享额度一键解除/扩容、内置 `xdec` AArch64/Mach-O 零依赖反编译、Unicorn `W->X` + Scylla `.ig5iat` 通用 PE 自动脱壳、PyInstaller/ASAR 静态容器解包器，以及 Pro RE IDE 10 标签可视化工作台大升级。历史版本见 [Releases](https://github.com/Minglink/dsh-infinite-gen-5/releases)。
+本次 [v1.6.3](docs/RELEASE_1.6.3.md) 集中修复多宿主升级覆盖配置、审批提示和列表错误显示。完整历史见 [Releases](https://github.com/Minglink/dsh-infinite-gen-5/releases)。
 
 **如何在论文/报告中引用 IG5？**
 推荐引用格式：`Minglink, "Infinite Gen 5 (IG5): An Open-Source Reverse-Engineering Workbench Plugin for DeepSeek Harness", GitHub repository dsh-infinite-gen-5, 2026. https://github.com/Minglink/dsh-infinite-gen-5`（引用时请注明所用版本号与访问日期）。
@@ -404,7 +404,24 @@ dsh-infinite-gen-5/
 
 ## 🔄 版本更新
 
-> 🆕 最新正式版 **v1.6.0（2026-12-05）** · 本 README 数据截至 **2026-12-05** · 全部版本见 [Releases](https://github.com/Minglink/dsh-infinite-gen-5/releases)
+> 🆕 最新正式版 **v1.6.3（2026-12-17）** · 全部版本见 [Releases](https://github.com/Minglink/dsh-infinite-gen-5/releases)
+
+### v1.6.3 · 2026-12-17
+
+- 多宿主更新按宿主继承工具集和审批策略。Claude Code 保留自定义环境变量和深层配置，DSH 完整重装保留本机插件设置。
+- 工作台显示实际审批状态、函数列表读取错误和重试入口。改进规则误报、ZIP 校验回归和缺语料报告。详见 [1.6.3 版本说明](docs/RELEASE_1.6.3.md)。
+
+### v1.6.2 · 2026-12-17
+
+- 多宿主安装器保留 Codex 相邻配置和 DSH 自定义设置。配置发生变化时为原文件创建独立备份。
+- 同一目标的后台作业可以独立取消。侧栏收到不确定的写入结果后提示核验，不再自动重发。
+- 修复自定义 `IG5_HOME`、MCP 握手说明、工作台快照、扫描失败误报和运行状态刷新。详见 [1.6.2 版本说明](docs/RELEASE_1.6.2.md)。
+
+### v1.6.1 · 2026-12-16
+
+- **DeepSeek Harness `0.3.0-rc.2` 兼容适配** — `engines.dsh` 与可选 `peerDependencies["@deepseek-ai/dsh"]` 更新为 `^0.3.0-rc.2`；真实 Agent 后台 `ig5_open` 保持原生 live-Agent 归属，浏览器工作台（`isWorkbenchUi`）无模型 turn 改为 IG5 本地作业表跟踪；`client.js` 注册 `ConversationViewDefinition(target="ig5", accepts=["ig5"])` 并使用结构化 `ConversationFocus` 导航（保留字符串焦点兼容）。
+- **安装器与便携打包模板修复** — `install.ps1`、`uninstall.ps1`、`scripts/install_multihost.ps1` 及 `scripts/package_portable.ps1` 生成的 `install.bat` / `uninstall.bat` / `INSTALL.txt` 支持 `DSH_HOME`、`IG5_DSH_EXE`、`DSH_NODE_EXECUTABLE` 与运行中进程路径解析、停进程后二次校验，以及 `SymbolicLink` / `Junction` 旧入口链接（含悬空链接）安全清理；保留 `.ps1` UTF-8 BOM。
+- **DSH 0.3 SDK 回归适配** — 同步更新隔离 SDK 测试、工作台测试、打包回归及评测守卫以适配 `dsh-session-data`、`dsh-tool-registry-native`、`ToolsService.getAll` 与 `sessionProjections.getProjections`。
 
 ### v1.6.0 · 2026-12-05
 
@@ -509,6 +526,6 @@ dsh-infinite-gen-5/
   <b>如果 IG5 对你的有帮助，点一个 Star ⭐ 就是最大的支持</b><br/><br/>
   <img src="https://img.shields.io/github/stars/Minglink/dsh-infinite-gen-5?style=flat-square&color=yellow&label=%E5%BD%93%E5%89%8D%20Stars" alt="当前 Stars" />
   <img src="https://img.shields.io/github/commit-activity/m/Minglink/dsh-infinite-gen-5?style=flat-square&color=orange&label=%E6%9C%88%E6%8F%90%E4%BA%A4%E6%B4%BB%E8%B7%83%E5%BA%A6" alt="提交活跃度" />
-  <img src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.6.0-blue?style=flat-square" alt="最新版本" />
-  <img src="https://img.shields.io/badge/%E6%95%B0%E6%8D%AE%E6%88%AA%E8%87%B3-2026--12--05-blue?style=flat-square" alt="数据截至" />
+  <img src="https://img.shields.io/badge/%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC-v1.6.3-blue?style=flat-square" alt="最新版本" />
+  <img src="https://img.shields.io/badge/%E6%95%B0%E6%8D%AE%E6%88%AA%E8%87%B3-2026--12--16-blue?style=flat-square" alt="数据截至" />
 </p>

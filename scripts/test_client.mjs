@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import test from 'node:test';
 import { runKnowledge } from '../source/knowledge_catalog.js';
+import { WorkerManager } from '../source/worker_manager.js';
 import os from 'node:os';
 import path from 'node:path';
 import { knowledgeHash } from '../source/knowledge_io.js';
@@ -247,6 +248,7 @@ test('audit normalization prefers executed backend evidence and preserves legacy
 test('structure draft serializes target and C declaration without executing a write', () => {
   const declaration = 'struct Packet { char value[32]; };\n// "quoted"';
   const draft = ui.buildStructDraft('C:\\samples\\a.exe', declaration);
+  assert.doesNotMatch(draft, /免审批|全自动/);
   const args = JSON.parse(draft.slice(draft.indexOf('{')));
   assert.equal(args.action, 'define'); assert.equal(args.decl, declaration); assert.equal(args.target, 'C:\\samples\\a.exe'); assert.equal(args.op, undefined);
 });
@@ -563,6 +565,10 @@ test('same target in different engines has a distinct selection and explicit dra
   const draft = ui.buildStructDraft('C:/a.exe', 'struct A { int x; };', 'ghidra');
   assert.equal(JSON.parse(draft.slice(draft.indexOf('{'))).engine, 'ghidra');
   assert.equal(ui.parseWorkbenchFocus(JSON.stringify({ v: 1, target: 'a.exe', engine: 'ghidra', ea: '0xfffff80000000001' })).ea, '0xfffff80000000001');
+  assert.equal(ui.parseWorkbenchFocus({ kind: 'ig5', v: 1, target: 'a.exe', engine: 'ghidra', ea: '0x1000' }).ea, '0x1000');
+  assert.equal(ui.parseWorkbenchFocus({ kind: 'other', v: 1, target: 'a.exe', engine: 'ghidra', ea: '0x1000' }), null);
+  assert.equal(ui.parseWorkbenchFocus(null), null);
+  assert.equal(ui.parseWorkbenchFocus([]), null);
   assert.equal(ui.parseWorkbenchFocus(JSON.stringify({ v: 1, target: 'a.exe', engine: 'x64dbg', ea: '0x1' })), null);
   assert.equal(ui.parseWorkbenchFocus(JSON.stringify({ v: 1, target: 'a.exe', engine: 'reverse', ea: 9007199254740992 })), null);
 });
@@ -596,15 +602,52 @@ test('workbench excludes dynamic sessions and validates native focus artifact id
   assert.equal(overview.props.sessions.length, 2); assert.equal(overview.props.currentSession.engine, 'ghidra');
   assert.equal(nodes(h.tree, node => node.type === ui.FunctionsView)[0].props.focus.ea, '0x1000'); assert.equal(acknowledgements, 1);
   h.render({ ...props, viewRequest: { view: 'ig5', focus: JSON.stringify({ ...focus, artifactId: 'replaced' }) } }); h.render();
-  assert.match(text(h.tree), /身份不匹配/); h.unmount();
+  assert.match(text(h.tree), /身份不匹配/);
+  h.render({ ...props, viewRequest: { view: 'ig5', focus: { kind: 'ig5', open: true } } }); h.render();
+  assert.ok(!text(h.tree).includes('无法识别地址导航请求'));
+  assert.equal(acknowledgements, 3);
+  h.render({ ...props, viewRequest: { view: 'ig5', focus: { kind: 'other' } } }); h.render();
+  assert.match(text(h.tree), /无法识别地址导航请求/);
+  h.unmount();
 });
 
-test('function navigation calls the host openView contract with a target-owned focus', async () => {
+test('function navigation calls the host openView contract with a typed ConversationFocus', async () => {
   request = () => Promise.resolve({ ok: true, json: async () => ({ sessions: [{ key: 'g', target: 'same.exe', engine: 'ghidra', alive: true, artifactId: 'a' }], jobs: [] }) });
   const calls = [], h = harness(ui.Workbench, { openView: (...args) => calls.push(args) }); h.render(); await settle(); h.render();
   nodes(h.tree, node => node.type === ui.FunctionsView)[0].props.onNavigate({ ea: '0x1000', name: 'main' });
   assert.equal(calls.length, 1); assert.equal(calls[0][0], 'ig5');
-  const focus = JSON.parse(calls[0][1]); assert.equal(focus.engine, 'ghidra'); assert.equal(focus.target, 'same.exe'); assert.equal(focus.artifactId, 'a'); h.unmount();
+  const focus = calls[0][1]; assert.equal(typeof focus, 'object'); assert.equal(focus.kind, 'ig5'); assert.equal(focus.v, 1); assert.equal(focus.engine, 'ghidra'); assert.equal(focus.target, 'same.exe'); assert.equal(focus.artifactId, 'a'); assert.equal(focus.ea, '0x1000'); h.unmount();
+});
+
+test('DSH 0.3 client registers ConversationViewDefinition for ig5 focus and badge emits open-only focus', () => {
+  assert.deepEqual([...api.inject], ['slots', 'uiConversation']);
+  const views = [], slotEntries = [];
+  api.apply({
+    uiConversation: { views: { register: def => { views.push(def); return () => {}; } } },
+    slots: {
+      inject: (_name, cb) => cb(),
+      register: (opts, comp) => { slotEntries.push({ opts, comp }); return () => {}; },
+    },
+  });
+  assert.equal(views.length, 1);
+  assert.equal(views[0].target, 'ig5');
+  assert.deepEqual([...views[0].accepts], ['ig5']);
+  const builder = views[0].create();
+  assert.equal(builder.replace(), builder.empty);
+  assert.equal(builder.apply(), builder.empty);
+  const badgeEntry = slotEntries.find(e => e.opts.id === 'ig5-badge');
+  assert.ok(badgeEntry);
+  const opened = [];
+  const badgeEl = badgeEntry.comp({ openView: (...args) => opened.push(args), useProjection: () => ({ calls: 1, errors: 0 }) });
+  const bh = harness(badgeEl.type, badgeEl.props);
+  bh.render();
+  const badgeNode = nodes(bh.tree, n => n.props.className === 'ig5-badge')[0];
+  badgeNode.props.onClick();
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0][0], 'ig5');
+  assert.equal(opened[0][1].kind, 'ig5');
+  assert.equal(opened[0][1].open, true);
+  bh.unmount();
 });
 
 test('static close/reopen between feed polls remounts results even at the same artifact and revision', async () => {
@@ -650,6 +693,44 @@ test('static reads reject every mismatched outer or worker identity and missing 
     request = () => Promise.resolve({ ok: true, json: async () => envelope });
     await assert.rejects(ui.readData('funcs', 'same.exe', {}, 'reverse', mountedSession), /会话已变化/);
   }
+});
+
+test('function list distinguishes stale reads from empty results, discards old rows and supports retry', async () => {
+  let step = 0, refreshed = 0;
+  const stale = deferred();
+  request = async url => {
+    const query = new URL(url, 'http://test').searchParams;
+    assert.equal(query.get('type'), 'funcs');
+    assert.deepEqual(JSON.parse(query.get('expected_snapshot')), mountedSession);
+    ++step;
+    if (step === 1) return scopedResponse(mountedSession, { funcs: [{ ea: '0x1000', name: 'previous-row' }], total: 1 });
+    if (step === 2) return stale.promise;
+    if (step === 3) return scopedResponse(mountedSession, { funcs: [], total: 0 });
+    if (step === 4) return scopedResponse(mountedSession, { funcs: null });
+    return scopedResponse(mountedSession, { funcs: [{ ea: '0x2000', name: 'new-row' }], total: 1 });
+  };
+  const h = harness(ui.FunctionsView, { target: mountedSession.target, engine: mountedSession.engine,
+    session: mountedSession, onRefreshFeed: () => { refreshed++; } });
+  h.render(); await settle(); row(h.render(), 'previous-row');
+  button(h.tree, '全部函数').props.onClick(); h.render();
+  assert.doesNotMatch(text(h.render()), /previous-row|0 项/);
+  const envelope = await scopedResponse(mountedSession, { funcs: [{ name: 'stale-row', ea: '0x3000' }], total: 1 }).json();
+  envelope.data._ig5.dbRevision--;
+  stale.resolve({ ok: true, json: async () => envelope });
+  await settle();
+  const error = nodes(h.render(), n => n.props.role === 'alert')[0];
+  assert.match(text(error), /函数列表读取失败.*会话已变化/);
+  assert.doesNotMatch(text(h.tree), /previous-row|stale-row|0 项|下一页/);
+  button(h.tree, '刷新并重试').props.onClick(); h.render(); await settle();
+  assert.match(text(h.render()), /0 项/);
+  assert.doesNotMatch(text(h.tree), /读取失败|刷新并重试/);
+  button(h.tree, '仅用户代码').props.onClick(); h.render(); await settle();
+  assert.match(text(h.render()), /函数列表格式无效/);
+  button(h.tree, '刷新并重试').props.onClick(); h.render(); await settle();
+  row(h.render(), 'new-row');
+  assert.equal(refreshed, 2);
+  assert.equal(step, 5);
+  h.unmount();
 });
 
 test('pre-request reopen cannot paint a new attachment into a view with the old feed', async () => {
@@ -1260,4 +1341,101 @@ test('v1.5.0 QuickActionBar stays idle on mount and dispatches POST /ig5-action 
   assert.equal(refreshed, 1);
   assert.match(text(h.tree), /函数数: 42/);
   h.unmount();
+});
+
+test('automatic analysis preserves scan errors after empty or successful function discovery and on retry', async () => {
+  for (const withEntry of [false, true]) {
+    let fail = true;
+    const calls = [];
+    request = async (url, init) => {
+      assert.equal(url, '/ig5-action');
+      const { tool } = JSON.parse(init.body);
+      calls.push(tool);
+      const scanFailure = { ok: false, error: 'scan unavailable' };
+      const result = tool === 'ig5_funcs' ? { funcs: withEntry ? [{ ea: '0x1234' }] : [] } :
+        tool === 'ig5_scan' && fail ? scanFailure : { ok: true };
+      return { json: async () => tool === 'ig5_scan' && fail && !withEntry ? scanFailure : { ok: true, result } };
+    };
+    const h = harness(ui.AiMissionControl, { currentSession: mountedSession,
+      dash: { last: 'ig5_scan', recent: [{ tool: 'ig5_scan', stage: 'triage', status: 'ok' }] } });
+    const run = async () => {
+      button(h.render(), '🚀 一键全自动逆向').props.onClick();
+      await new Promise(resolve => setImmediate(resolve));
+      return text(h.render());
+    };
+    const failed = await run();
+    assert.match(failed, /部分完成/);
+    assert.match(failed, /scan unavailable/);
+    assert.doesNotMatch(failed, /扫描完成|全自动分析完成|全自动流水线完成/);
+    const triage = nodes(h.tree, n => n.props.key === 'triage')[0];
+    assert.ok(triage && !triage.props.className.includes('done'));
+    assert.equal(calls.includes('ig5_decompile'), withEntry);
+    fail = false;
+    const recovered = await run();
+    assert.match(recovered, /扫描完成/);
+    assert.doesNotMatch(recovered, /部分完成|scan unavailable/);
+    h.unmount();
+  }
+});
+
+test('jobs feed and all approval labels follow the host mode, including missing or invalid values', async t => {
+  let tick, mode;
+  const oldTimer = sandbox.setTimeout;
+  sandbox.setTimeout = fn => { tick = fn; return null; };
+  const h = harness(ui.Workbench);
+  t.after(() => { h.unmount(); sandbox.setTimeout = oldTimer; });
+  request = async url => {
+    assert.equal(url, '/ig5-jobs');
+    const data = WorkerManager.prototype.snapshot.call({
+      cfg: { approvalMode: mode, toolset: 'full' }, status: () => [], engines: () => [], jobs: new Map(),
+    });
+    assert.equal(data.config.approvalMode, ['strict', 'auto'].includes(mode) ? mode : null);
+    if (mode === undefined) delete data.config.approvalMode; // previous hosts omit this field
+    return { json: async () => data };
+  };
+  h.render(); await settle();
+  nodes(h.render(), n => n.props.onSelectTab)[0].props.onSelectTab('tools');
+  for (const [value, expected] of [[undefined, '审批策略未知'], ['auto', '全自动模式'], ['strict', '严格审批'], ['other', '审批策略未知']]) {
+    mode = value;
+    tick(); await settle();
+    const tree = h.render();
+    for (const view of [ui.QuickActionBar, ui.OverviewCard, ui.ToolsMatrixView]) {
+      const child = harness(view, nodes(tree, n => n.type === view)[0].props);
+      const rendered = text(child.render());
+      assert.ok(rendered.includes(expected), view.name + ' ' + value);
+      if (value !== 'auto') assert.doesNotMatch(rendered, /免审批|全自动模式|可直接提交操作/);
+      if (value === 'strict' && view === ui.ToolsMatrixView) assert.match(rendered, /禁止直接执行/);
+      child.unmount();
+    }
+  }
+});
+
+test('job polling propagates runtime and budget changes independently but ignores clock-only ticks', async t => {
+  let tick, n = 0;
+  const oldTimer = sandbox.setTimeout;
+  sandbox.setTimeout = fn => { tick = fn; return null; };
+  const h = harness(ui.Workbench);
+  t.after(() => { h.unmount(); sandbox.setTimeout = oldTimer; });
+  request = async url => {
+    assert.equal(url, '/ig5-jobs');
+    ++n;
+    const data = { now: n, jobs: [], activeBudgets: { count: 1, items: [{ used: n < 3 ? 1 : 2 }] },
+      sessions: [{ ...mountedSession, engine: 'x64dbg', alive: true, uptimeMs: n * 100,
+        runtime: { state: 'paused', stopSeq: Math.min(n, 2) } }] };
+    return { json: async () => data };
+  };
+  h.render();
+  await settle();
+  nodes(h.render(), node => node.props.onSelectTab)[0].props.onSelectTab('runtime');
+  const expected = [[1,1,1], [2,1,2], [2,2,3], [2,2,3]];
+  for (const [i, [expectedSeq, expectedUsed, expectedRefresh]] of expected.entries()) {
+    if (i > 0) { tick(); await settle(); }
+    const tree = h.render();
+    const runtime = nodes(tree, node => node.type === ui.RuntimeView)[0].props;
+    const bar = nodes(tree, node => node.type === ui.QuickActionBar)[0].props;
+    assert.equal(runtime.sessions[0].runtime.stopSeq, expectedSeq);
+    assert.equal(runtime.refresh, expectedRefresh);
+    assert.equal(bar.activeBudgets.items[0].used, expectedUsed);
+  }
+  assert.equal(n, 4);
 });

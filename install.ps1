@@ -10,9 +10,12 @@ param(
     [string]$DistributionArchive,
     [switch]$RepairAssets,
     [switch]$Offline,
-    [string]$DshRoot = (Join-Path $env:USERPROFILE '.dsh')
+    [string]$DshRoot = ''
 )
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($DshRoot)) {
+    $DshRoot = if (-not [string]::IsNullOrWhiteSpace($env:DSH_HOME)) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' }
+}
 . (Join-Path $PSScriptRoot 'scripts\runtime_pack.ps1')
 . (Join-Path $PSScriptRoot 'scripts\bootstrap_distribution.ps1')
 $pluginName = 'dsh-infinite-gen-5'
@@ -41,6 +44,19 @@ function Remove-Staging {
         if ((Get-Item -LiteralPath $safe).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "暂存目录不能为链接: $safe" }
         Remove-IG5Tree $safe
     }
+}
+function Get-IG5LocalPatchHash {
+    param([string]$PluginRoot)
+    Assert-IG5NoReparsePath $PluginRoot
+    $path = Join-Path $PluginRoot 'cordis.patch.yml'
+    # GetAttributes also sees a dangling link that File.Exists can miss.
+    try { $attributes = [IO.File]::GetAttributes((ConvertTo-IG5IOPath $path)) }
+    catch [IO.FileNotFoundException] { return $null }
+    catch [IO.DirectoryNotFoundException] { return $null }
+    if ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a regular cordis.patch.yml file: $path"
+    }
+    return Get-IG5Hash $path
 }
 
 $bootstrap = $null
@@ -91,6 +107,7 @@ foreach ($inputDir in @($srcDir, $sourceInput)) {
 }
 if (Test-Path -LiteralPath $pluginsDir) { if ((Get-Item -LiteralPath $pluginsDir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'plugins 目录不能为链接' } }
 if (Test-Path -LiteralPath $destDir) { if ((Get-Item -LiteralPath $destDir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '插件目的目录不能为链接' } }
+$localPatchHash = Get-IG5LocalPatchHash $destDir
 foreach ($plan in $plans) {
     $nm = Join-Path $plan.Directory 'node_modules'
     if ((Test-Path -LiteralPath $nm) -and ((Get-Item -LiteralPath $nm).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "node_modules 不能为链接: $nm" }
@@ -136,7 +153,20 @@ try {
         Assert-IG5NoReparsePath (Join-Path $plan.Directory 'node_modules')
         if (-not (Test-IG5Path $plan.Path Leaf) -or (Get-IG5Hash $plan.Path) -ne $plan.OriginalHash) { throw "Profile changed during preparation; rerun installation: $($plan.Path)" }
     }
+    # Authenticate the entire incoming package first. Only the installed bundle
+    # patch is local configuration. Preserve its bytes, including comments/BOM.
+    if ((Get-IG5LocalPatchHash $destDir) -cne $localPatchHash) { throw 'Bundle patch changed during preparation; rerun installation' }
+    if ($null -ne $localPatchHash) {
+        $stagedPatch = Join-Path $stage 'cordis.patch.yml'
+        if ((Get-IG5LocalPatchHash $stage) -cne $localPatchHash) {
+            # Replace only the staged copy. Do not write through an existing link.
+            [IO.File]::Delete((ConvertTo-IG5IOPath $stagedPatch))
+            [IO.File]::Copy((ConvertTo-IG5IOPath (Join-Path $destDir 'cordis.patch.yml')), (ConvertTo-IG5IOPath $stagedPatch), $false)
+            if ((Get-IG5LocalPatchHash $stage) -cne $localPatchHash) { throw 'Bundle patch changed while staging; rerun installation' }
+        }
+    }
     if (Test-Path -LiteralPath $destDir) { Move-Item -LiteralPath $destDir -Destination $previous; $movedPrevious = $true }
+    if ((Get-IG5LocalPatchHash $previous) -cne $localPatchHash) { throw 'Bundle patch changed during commit; rerun installation' }
     Move-Item -LiteralPath $stage -Destination $destDir
     $switched = $true
     foreach ($plan in $plans) {
@@ -184,8 +214,17 @@ try {
 foreach ($record in $records) {
     # Once committed, cleanup cannot roll back the new plugin or erase its backup.
     try {
-        if ($record.OldEntry -and (Get-Item -LiteralPath $record.Saved -Force).LinkType -eq 'Junction') { [IO.Directory]::Delete($record.Saved) }
-    } catch { Write-Warning "旧 Junction 保留供手动清理: $($record.Saved)" }
+        $oldEntry = if ($record.OldEntry) { Get-Item -LiteralPath $record.Saved -Force -ErrorAction SilentlyContinue } else { $null }
+        if ($oldEntry -and $oldEntry.LinkType -in @('Junction', 'SymbolicLink')) {
+            # plugin_manager/pnpm may have installed a directory symlink
+            # rather than the Junction used by older IG5 installers.
+            # Delete only the link itself, never its target tree.
+            $savedIo = ConvertTo-IG5IOPath $record.Saved
+            $attributes = [IO.File]::GetAttributes($savedIo)
+            if ($attributes -band [IO.FileAttributes]::Directory) { [IO.Directory]::Delete($savedIo, $false) }
+            else { [IO.File]::Delete($savedIo) }
+        }
+    } catch { Write-Warning "旧入口链接保留供手动清理: $($record.Saved)" }
 }
 Write-Host "`n[OK] 无限五代（IG5）已安装：$destDir" -ForegroundColor Green
 Write-Host '完整 Ghidra / x64dbg 能力随插件就位；无需运行 setup 脚本或修改系统 PATH。'

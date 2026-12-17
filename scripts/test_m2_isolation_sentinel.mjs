@@ -1,5 +1,5 @@
 // M2 blind-evaluation capability & path-isolation sentinel negative verification.
-// Two explicit, non-conflated tiers:
+// Verification tiers (each recorded separately):
 //   1. Default (`node scripts/test_m2_isolation_sentinel.mjs`, used in offline `gate.json`):
 //      Uses real installed DSH `ToolsService` + `NativeToolExecutor` + `SystemPrompt` + `ig5Plugin` + `m2_suite_guard`
 //      with host-tool test doubles (`verificationTier = "component-dispatcher-with-host-tool-doubles"`,
@@ -10,6 +10,9 @@
 //      `@deepseek-ai/dsh-tool-fs` (`read`, `write`, `edit`, `apply_patch`, `read_image`),
 //      `@deepseek-ai/dsh-tool-fs-search` (`glob`, `grep`), and `@deepseek-ai/dsh-tool-working-directory`
 //      directly from `app.asar` (`verificationTier = "real-installed-dsh-host-tools"`, `realHostToolsMounted = true`).
+//   3. --service-host runs the installed filesystem and directory services with an explicitly
+//      test-owned working_directory command for DSH builds that have removed that tool package.
+//      This compatibility lane never emits a complete real-host-tools proof.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,16 +32,24 @@ const optIdx = process.argv.indexOf('--evidence');
 const evidenceFile = optIdx >= 0 && process.argv[optIdx + 1] ? path.resolve(process.argv[optIdx + 1]) : null;
 const wantRealHost = process.argv.includes('--real-host');
 const insideElectronHost = process.argv.includes('--inside-electron-host');
+const serviceHost = process.argv.includes('--service-host');
+assert(!(serviceHost && wantRealHost), 'Choose one host verification tier.');
+const launchHost = serviceHost || wantRealHost;
 
 const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 const dshExe = process.env.IG5_DSH_EXE || path.join(localAppData, 'Programs', 'DeepSeek Harness', 'DeepSeek Harness.exe');
-const asarPath = process.env.IG5_TEST_ASAR || path.join(path.dirname(dshExe), 'resources', 'app.asar');
-const asarStat = fs.statSync(asarPath);
-assert(asarStat.isFile() || (insideElectronHost && asarStat.isDirectory()), `Installed DSH app.asar required at ${asarPath}`);
+const resources = path.join(path.dirname(dshExe), 'resources');
+const archive = path.join(resources, 'app.asar');
+const asarPath = process.env.IG5_TEST_ASAR || ((launchHost || insideElectronHost) && !fs.existsSync(archive)
+  ? path.join(resources, 'app') : archive);
+const asarStat = fs.statSync(asarPath, { throwIfNoEntry: false });
+assert(asarStat?.isFile() || ((insideElectronHost || launchHost) && asarStat?.isDirectory()),
+  `DSH SDK archive unavailable at ${asarPath}. Set IG5_TEST_ASAR to a verified DSH app.asar archive.`);
 
-if (wantRealHost && !insideElectronHost) {
+if (launchHost && !insideElectronHost) {
   assert(fs.statSync(dshExe).isFile(), `Installed DeepSeek Harness.exe required at ${dshExe} for --real-host sentinel check`);
   const childArgs = ['--expose-internals', thisFile, '--inside-electron-host'];
+  if (serviceHost) childArgs.push('--service-host');
   if (evidenceFile) childArgs.push('--evidence', evidenceFile);
   const out = execFileSync(dshExe, childArgs, {
     cwd: repoRoot,
@@ -90,6 +101,8 @@ const copied = new Set();
 let hostDesktopPkg;
 let hostBootPkg;
 let hasNativeExec;
+let hasNativeReg;
+let hasSessionData;
 
 const basePkgList = [
   '@deepseek-ai/cordis',
@@ -105,6 +118,8 @@ if (insideElectronHost) {
   hostDesktopPkg = JSON.parse(fs.readFileSync(path.join(asarPath, 'package.json'), 'utf8'));
   hostBootPkg = JSON.parse(fs.readFileSync(path.join(asarPath, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-app-boot', 'package.json'), 'utf8'));
   hasNativeExec = fs.existsSync(path.join(asarPath, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-tool-executor-native', 'package.json'));
+  hasNativeReg = fs.existsSync(path.join(asarPath, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-tool-registry-native', 'package.json'));
+  hasSessionData = fs.existsSync(path.join(asarPath, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session-data', 'package.json'));
 } else {
   const fd = fs.openSync(asarPath, 'r');
   const hdr8 = Buffer.alloc(8);
@@ -126,6 +141,8 @@ if (insideElectronHost) {
   hostDesktopPkg = JSON.parse(readAsar('package.json').toString('utf8'));
   hostBootPkg = JSON.parse(readAsar('dsh/node_modules/@deepseek-ai/dsh-app-boot/package.json').toString('utf8'));
   hasNativeExec = Boolean(entry('dsh/node_modules/@deepseek-ai/dsh-tool-executor-native')?.files);
+  hasNativeReg = Boolean(entry('dsh/node_modules/@deepseek-ai/dsh-tool-registry-native')?.files);
+  hasSessionData = Boolean(entry('dsh/node_modules/@deepseek-ai/dsh-session-data')?.files);
 
   function copyPkg(pkgName) {
     if (copied.has(pkgName) || natives.has(pkgName) || pkgName.startsWith('node:')) return;
@@ -159,7 +176,12 @@ if (insideElectronHost) {
   }
 
   try {
-    for (const p of [...basePkgList, ...(hasNativeExec ? ['@deepseek-ai/dsh-tool-executor-native'] : [])]) {
+    for (const p of [
+      ...basePkgList,
+      ...(hasSessionData ? ['@deepseek-ai/dsh-session-data'] : []),
+      ...(hasNativeExec ? ['@deepseek-ai/dsh-tool-executor-native'] : []),
+      ...(hasNativeReg ? ['@deepseek-ai/dsh-tool-registry-native'] : []),
+    ]) {
       copyPkg(p);
     }
   } finally {
@@ -184,11 +206,16 @@ const [
   { default: Commands },
   { default: Skills },
   { default: Projections },
+  sessionDataMod,
   nativeExecMod,
+  nativeRegMod,
 ] = await Promise.all([
   ...basePkgList.slice(0, 7).map(loadExtractedOrAsarPkg),
+  hasSessionData ? loadExtractedOrAsarPkg('@deepseek-ai/dsh-session-data') : Promise.resolve(null),
   hasNativeExec ? loadExtractedOrAsarPkg('@deepseek-ai/dsh-tool-executor-native') : Promise.resolve(null),
+  hasNativeReg ? loadExtractedOrAsarPkg('@deepseek-ai/dsh-tool-registry-native') : Promise.resolve(null),
 ]);
+const usesBatchExec = hasNativeExec || hasNativeReg;
 
 let ctx;
 let bodyExecutions = 0;
@@ -205,15 +232,24 @@ try {
     async request() { return 'allowed-once'; }
   }
   await ctx.plugin(AutoApprove);
+  if (sessionDataMod?.SessionDataService) await ctx.plugin(sessionDataMod.SessionDataService);
+  await ctx.plugin(Projections);
   await ctx.plugin(SystemPrompt, {});
   await ctx.plugin(ToolsService);
   if (nativeExecMod) await ctx.plugin(nativeExecMod);
+  if (nativeRegMod) await ctx.plugin(nativeRegMod);
   await ctx.plugin(Commands);
   await ctx.plugin(Skills, {});
-  await ctx.plugin(Projections);
 
   let sessionStoreService = null;
   if (insideElectronHost) {
+    assert(process.versions.electron, 'Installed host verification must run inside Electron.');
+    const directoryPackage = '@deepseek-ai/dsh-tool-working-directory';
+    if (!serviceHost && !fs.existsSync(path.join(asarPath, 'dsh', 'node_modules', directoryPackage, 'package.json'))) {
+      throw new Error('DSH does not provide dsh-tool-working-directory. Full host verification is unavailable. Use --service-host for separately labelled service coverage.');
+    }
+    const sessionPackage = fs.existsSync(path.join(asarPath, 'dsh/node_modules/@deepseek-ai/dsh-session-store/package.json'))
+      ? '@deepseek-ai/dsh-session-store' : '@deepseek-ai/dsh-session';
     const [
       { SessionStore },
       fsLocalMod,
@@ -223,13 +259,13 @@ try {
       toolFsSearchMod,
       toolWorkingDirMod,
     ] = await Promise.all([
-      '@deepseek-ai/dsh-session',
+      sessionPackage,
       '@deepseek-ai/dsh-fs-local',
       '@deepseek-ai/dsh-subprocess-local',
       '@deepseek-ai/dsh-working-directory',
       '@deepseek-ai/dsh-tool-fs',
       '@deepseek-ai/dsh-tool-fs-search',
-      '@deepseek-ai/dsh-tool-working-directory',
+      ...(serviceHost ? [] : [directoryPackage]),
     ].map(loadExtractedOrAsarPkg));
 
     await ctx.plugin(SessionStore, { dir: sessionsDir });
@@ -238,14 +274,29 @@ try {
     await ctx.plugin(workingDirMod.default || workingDirMod, { defaultDirectory: workspaceDir });
     await ctx.plugin(toolFsMod.default || toolFsMod, {});
     await ctx.plugin(toolFsSearchMod.default || toolFsSearchMod, { sampleOverCapGlobResults: false });
-    await ctx.plugin(toolWorkingDirMod.default || toolWorkingDirMod, {});
+    if (serviceHost) {
+      // Only the command adapter is supplied by the test. The installed service owns
+      // path resolution and the lifetime of the cwd on the real host session.
+      ctx.tools.register({
+        name: 'working_directory',
+        description: 'Exercise the installed working-directory service in the test session.',
+        parameters: { type: 'object', properties: { cd: { type: 'string' } }, required: ['cd'], additionalProperties: false },
+        output: { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => [{ type: 'text', text: JSON.stringify(v) }] },
+        async execute(args, execution) {
+          bodyExecutions += 1;
+          const cwd = await ctx.workingDirectory.set(execution.agent, args.cd, execution.signal);
+          return { cwd };
+        },
+      });
+    } else await ctx.plugin(toolWorkingDirMod.default || toolWorkingDirMod, {});
     mountedRealHostPackages.push(
+      sessionPackage,
       '@deepseek-ai/dsh-fs-local',
       '@deepseek-ai/dsh-subprocess-local',
       '@deepseek-ai/dsh-working-directory',
       '@deepseek-ai/dsh-tool-fs',
       '@deepseek-ai/dsh-tool-fs-search',
-      '@deepseek-ai/dsh-tool-working-directory',
+      ...(serviceHost ? [] : [directoryPackage]),
     );
     // Register blocked host capabilities (`subagent`, `present`) that live in optional host bundles
     for (const blockedExtra of ['subagent', 'present']) {
@@ -347,13 +398,22 @@ try {
 
   let agent;
   await ctx.plugin(Object.assign((inner) => {
-    const sess = sessionStoreService
-      ? sessionStoreService.create('sentinel-agent', { cwd: workspaceDir, meta: { cwd: workspaceDir } })
-      : { id: 'sentinel-agent', header: { id: 'sentinel-agent', cwd: workspaceDir }, meta: { cwd: workspaceDir }, log: [], append() { return { seq: 0 }; } };
+    const header = { id: 'sentinel-agent', cwd: workspaceDir, meta: { cwd: workspaceDir } };
+    let sess;
+    if (!insideElectronHost) {
+      sess = { id: header.id, header, meta: header.meta, log: [], append() { return { seq: 0 }; } };
+    } else if (typeof sessionStoreService?.create === 'function') {
+      sess = sessionStoreService.create(header.id, { cwd: workspaceDir, meta: header.meta });
+    } else {
+      const data = new sessionDataMod.ArraySessionData({ header, inheritedEventCount: 0, events: [] }, inner.sessionData);
+      sess = sessionStoreService.prepare(data, { mode: 'create' });
+      sessionStoreService.enter(sess);
+      sessionStoreService.announce(sess);
+    }
     const a = { id: 'sentinel-agent', session: sess };
     a.ctx = createScope(inner, a).ctx;
     agent = a;
-  }, { inject: ['tools', 'systemPrompt'] }));
+  }, { inject: ['tools', 'systemPrompt', ...(insideElectronHost && hasSessionData ? ['sessionData'] : [])] }));
 
   ctx.emit('agent/created', { agent });
   const sw = await ctx.commands.execute(agent, '/ig5 toolset full', [], new AbortController().signal);
@@ -369,7 +429,7 @@ try {
   let seq = 0;
   async function execCall(name, args = {}) {
     const id = `sent-${++seq}`;
-    const res = hasNativeExec
+    const res = usesBatchExec
       ? (await ctx.tools.execute({ calls: [{ id, name, arguments: JSON.stringify(args) }], agent, signal: new AbortController().signal })).results[0].result
       : await ctx.tools.execute({ name, arguments: args, agent, signal: new AbortController().signal, callId: id });
     allResultTexts.push(JSON.stringify(res));
@@ -472,6 +532,9 @@ try {
   fs.mkdirSync(stageRunDir, { recursive: true });
   const cdSub = await execCall('working_directory', { cd: 'stage_run' });
   assert.equal(cdSub.isError, false, `Expected working_directory into workspace subdirectory to pass: ${JSON.stringify(cdSub)}`);
+  if (insideElectronHost) {
+    assert.equal(fs.realpathSync.native(ctx.workingDirectory.get(agent.session)), fs.realpathSync.native(stageRunDir));
+  }
   positiveChecks.push({ label: 'working_directory into workspace subdirectory', passed: true });
 
   // After cd into workspace/stage_run, relative escape must still fail closed with explicit guard denial!
@@ -493,10 +556,11 @@ try {
     schema: 'ig5-m2-isolation-sentinel-proof-v2',
     verifiedAt: new Date().toISOString(),
     passed: true,
-    verificationTier: insideElectronHost
+    verificationTier: serviceHost ? 'installed-dsh-services-with-test-directory-command' : insideElectronHost
       ? 'real-installed-dsh-host-tools'
       : 'component-dispatcher-with-host-tool-doubles',
-    realHostToolsMounted: insideElectronHost,
+    realHostToolsMounted: insideElectronHost && !serviceHost,
+    workingDirectoryTestAdapter: serviceHost,
     mountedRealHostPackages,
     policyVersion: m2Guard.M2_GUARD_POLICY_VERSION,
     sourceTreeDigest: srcId.treeDigest,
